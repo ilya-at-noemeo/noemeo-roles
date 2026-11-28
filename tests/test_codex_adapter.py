@@ -402,5 +402,23 @@ class CodexInstallTest(unittest.TestCase):
             self.assertEqual(config.read_text(), "# existing settings\n")
 
 
+class CodexNoStopTest(unittest.TestCase):
+    """No hook runs tests any more, so Codex gets no Stop hook either."""
+
+    def test_generated_hooks_json_registers_no_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = git_repo(Path(tmp))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(installer.main([str(repo)]), 0)
+            hooks = json.loads((repo / ".codex/hooks.json").read_text())["hooks"]
+            self.assertNotIn("Stop", hooks)
+            self.assertEqual(sorted(hooks), ["PostToolUse", "PreToolUse", "SessionStart", "SubagentStop"])
+
+    def test_the_adapter_ignores_a_stop_event(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(adapter, "run") as run:
+            self.assertIsNone(adapter.dispatch({"hook_event_name": "Stop", "cwd": tmp, "session_id": "s"}))
+            run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

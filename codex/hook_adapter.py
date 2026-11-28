@@ -148,8 +148,6 @@ def dispatch(event):
             return {"decision": "block", "reason": "\n".join(messages)}
         if notices:
             return {"systemMessage": "\n".join(notices)}
-    if kind == "Stop":
-        return run("stop_tests.py", event, cwd, project, 290)
     if kind == "SubagentStop":
         agent = event.get("agent_type", "").split(":")[-1]
         # Do not parse Codex transcripts as Claude transcripts, or record a
@@ -197,7 +195,7 @@ def main():
                 "hookEventName": kind, "permissionDecision": "deny",
                 "permissionDecisionReason": reason,
             }}))
-        elif kind in ("Stop", "PostToolUse"):
+        elif kind == "PostToolUse":
             print(json.dumps({"decision": "block", "reason": reason}))
         else:
             print(json.dumps({"systemMessage": reason}))
