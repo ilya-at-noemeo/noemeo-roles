@@ -69,7 +69,17 @@ class HookCase(unittest.TestCase):
         text = cfg if isinstance(cfg, str) else json.dumps(cfg)
         (self.repo / ".claude" / "noemeo-guard.json").write_text(text)
 
-    def run_hook(self, session_id: str = "s1", project: Path | None = None) -> str:
+    def mark(self, session_id: str = "s1", project: Path | None = None) -> Path:
+        """What touched.py leaves when `session_id` edits `project`."""
+        gitdir = Path(git_out(project or self.repo, "rev-parse", "--absolute-git-dir"))
+        path = gitdir / "claude-touched" / session_id
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        return path
+
+    def run_hook(self, session_id: str = "s1", project: Path | None = None, touched: bool = True) -> str:
+        if touched:
+            self.mark(session_id, project)
         env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project or self.repo))
         proc = subprocess.run(
             [sys.executable, str(HOOK)],
@@ -131,11 +141,12 @@ class StopTestsHook(HookCase):
     def test_unwritable_git_dir_still_warns_and_exits_zero(self) -> None:
         wt = self.linked_worktree()
         gitdir = Path(git_out(wt, "rev-parse", "--absolute-git-dir"))
+        self.mark("s1", wt)
         gitdir.chmod(0o555)
         self.locked.append(gitdir)
         if os.access(gitdir, os.W_OK):
             self.skipTest("directory permissions not enforced (root?)")
-        out = self.run_hook("s1", wt)  # check=True: exit 0
+        out = self.run_hook("s1", wt, touched=False)  # check=True: exit 0
         self.assertIn("no .venv/bin/pytest", json.loads(out)["systemMessage"])
 
     def test_no_venv_and_no_tests_is_silent(self) -> None:
@@ -214,7 +225,7 @@ class StopLint(HookCase):
         # a copy of the hooks whose decisions module fails inside load()/lint_corpus()
         hooks = self.repo.parent / "hooks-broken"
         hooks.mkdir()
-        for name in ("stop_tests.py", "decisions_format.py", "pyfloor.py"):
+        for name in ("stop_tests.py", "decisions_format.py", "pyfloor.py", "touched.py"):
             (hooks / name).write_text((HOOK.parent / name).read_text())
         (hooks / "decisions.py").write_text(
             "class Corpus:\n    pass\n\n"
@@ -223,6 +234,7 @@ class StopLint(HookCase):
         )
         self.install_stub(exit_code=0)
         self.with_duplicate_ids()
+        self.mark()
         proc = subprocess.run(
             [sys.executable, str(hooks / "stop_tests.py")],
             input=json.dumps({"session_id": "s1", "stop_hook_active": False}),
@@ -244,6 +256,7 @@ class StopLint(HookCase):
         decision(self.repo.parent / "widget", "decisions/a.md", "widget-dup")
         decision(self.repo.parent / "widget", "decisions/b.md", "widget-dup")
         self.assertTrue(outside.is_dir())
+        self.mark()
         proc = subprocess.run(
             [sys.executable, str(HOOK)],
             input=json.dumps({"session_id": "s1", "stop_hook_active": False}),
@@ -277,6 +290,7 @@ class StopLint(HookCase):
         shared = self.repo.parent / "shared"  # beside the main checkout only
         decision(shared, "decisions/a.md", "shared-dup")
         decision(shared, "decisions/b.md", "shared-dup")
+        self.mark("s1", wt)
         proc = subprocess.run(
             [sys.executable, str(HOOK)],
             input=json.dumps({"session_id": "s1", "stop_hook_active": False}),
@@ -326,6 +340,82 @@ class StopInstructionFiles(HookCase):
         self.with_superseded()
         (self.repo / "CLAUDE.md").write_text("acme-old\n")
         self.assertEqual(self.run_hook(), "")
+
+
+class StopTestsPerSession(HookCase):
+    """The checkout is shared: only a session that may have changed the
+    repo (touched.py left its marker) runs, and is blocked by, the tests."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.repo / "wip.py").write_text("x = 1\n")  # another session's change
+
+    def marker(self, session_id: str) -> Path:
+        return Path(git_out(self.repo, "rev-parse", "--absolute-git-dir")) / "claude-touched" / session_id
+
+    def run_without_session_id(self) -> str:
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=str(self.repo))
+        return subprocess.run(
+            [sys.executable, str(HOOK)], input=json.dumps({"stop_hook_active": False}),
+            capture_output=True, text=True, env=env, check=True,
+        ).stdout
+
+    def test_unmarked_session_is_silent_while_marked_one_is_blocked(self) -> None:
+        self.install_stub(exit_code=1)
+        self.mark("session-a")
+        self.assertEqual(self.run_hook("session-b", touched=False), "")
+        self.assertFalse(self.args_file.exists(), "pytest must not run for an unmarked session")
+        self.assertEqual(json.loads(self.run_hook("session-a", touched=False))["decision"], "block")
+
+    def test_unmarked_session_gets_no_lint_block_either(self) -> None:
+        self.install_stub(exit_code=0)
+        (self.repo / "decisions").mkdir()
+        for name in ("a.md", "b.md"):
+            (self.repo / "decisions" / name).write_text("---\nid: dup-1\nstatus: accepted\n---\n# T\nbody\n")
+        self.config({"decision_roots": ["decisions"]})
+        self.assertEqual(self.run_hook("session-b", touched=False), "")
+
+    def test_marker_is_removed_after_a_green_run(self) -> None:
+        self.install_stub(exit_code=0)
+        marker = self.mark("s1")
+        self.assertEqual(self.run_hook("s1", touched=False), "")
+        self.assertTrue(self.args_file.exists())
+        self.assertFalse(marker.exists())
+
+    def test_green_run_leaves_another_sessions_marker(self) -> None:
+        self.install_stub(exit_code=0)
+        other = self.mark("other")
+        self.run_hook("s1")
+        self.assertTrue(other.exists())
+
+    def test_marker_is_removed_when_no_tests_are_collected(self) -> None:
+        self.install_stub(exit_code=5)
+        marker = self.mark("s1")
+        self.assertEqual(self.run_hook("s1", touched=False), "")
+        self.assertFalse(marker.exists())
+
+    def test_marker_stays_after_a_failure_so_the_next_stop_reruns(self) -> None:
+        self.install_stub(exit_code=1)
+        marker = self.mark("s1")
+        self.assertEqual(json.loads(self.run_hook("s1", touched=False))["decision"], "block")
+        self.assertTrue(marker.exists())
+        self.args_file.unlink()
+        self.assertEqual(json.loads(self.run_hook("s1", touched=False))["decision"], "block")
+        self.assertTrue(self.args_file.exists(), "pytest ran again at the second stop")
+
+    def test_marker_is_cleared_when_the_tree_matches_the_last_green_run(self) -> None:
+        self.install_stub(exit_code=0)
+        self.run_hook("s1")
+        self.args_file.unlink()
+        marker = self.mark("s1")  # edited and reverted: same tree as the green run
+        self.assertEqual(self.run_hook("s1", touched=False), "")
+        self.assertFalse(self.args_file.exists(), "same tree: pytest is skipped")
+        self.assertFalse(marker.exists())
+
+    def test_event_without_a_session_id_still_runs_the_tests(self) -> None:
+        self.install_stub(exit_code=1)
+        self.assertEqual(json.loads(self.run_without_session_id())["decision"], "block")
+        self.assertTrue(self.args_file.exists())
 
 
 if __name__ == "__main__":
