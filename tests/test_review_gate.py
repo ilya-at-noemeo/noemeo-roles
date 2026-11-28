@@ -162,5 +162,268 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.gate(f"git commit -F - <<'EOF'\nthen {G}\nEOF"), "allow")
 
 
+def decision(repo: Path, rel: str, id: str, **fields: str) -> None:
+    """A decision record under `repo`; extra fields are raw `key: value` text."""
+    values = {"id": id, "kind": "policy", "status": "accepted", "binding": "true",
+              "summary": f"Summary of {id}", **fields}
+    front = "\n".join(f"{k}: {v}" for k, v in values.items())
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\n{front}\n---\n# Record {id}\n\n## How to apply\nDo {id}.\n")
+
+
+class DecisionLint(unittest.TestCase):
+    """The gate also lints decisions, in a repo that lists `decision_roots`.
+
+    The repo is the scratch repo of EndToEnd; a Ready review is recorded for
+    its exact state the way the reviewer hook records one.
+    """
+
+    setUp = EndToEnd.setUp
+    tearDown = EndToEnd.tearDown
+
+    def config(self, cfg, repo=None):
+        repo = repo or self.repo
+        (repo / ".claude").mkdir(exist_ok=True)
+        (repo / ".claude" / "noemeo-guard.json").write_text(json.dumps(cfg))
+
+    def ready(self, repo=None):
+        from review_state import record
+
+        self.assertTrue(record(repo or self.repo, "Ready", "ok"))
+
+    def run_gate(self, hooks=HOOKS, cwd=None, args="--base main"):
+        event = {"tool_name": "Bash", "cwd": str(cwd or self.repo),
+                 "tool_input": {"command": f"{G} {args}"}}
+        done = subprocess.run([sys.executable, str(hooks / "review_gate.py")], input=json.dumps(event),
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done
+
+    def assertDenied(self, done, *texts):
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        for text in texts:
+            self.assertIn(text, out["permissionDecisionReason"])
+        return out["permissionDecisionReason"]
+
+    def assertAllowed(self, done):
+        self.assertNotIn('"deny"', done.stdout)
+
+    def duplicates_inside(self):
+        self.config({"decision_roots": ["docs/decisions"]})
+        decision(self.repo, "docs/decisions/a.md", "acme-dup")
+        decision(self.repo, "docs/decisions/b.md", "acme-dup")
+
+    def test_lint_error_inside_the_repo_denies_even_with_a_ready_review(self):
+        self.duplicates_inside()
+        self.ready()
+        reason = self.assertDenied(self.run_gate(), "Decision lint failed in", "error:", "acme-dup",
+                                   "Fix these before opening the PR")
+        self.assertNotIn("No noemeo-code-reviewer review", reason)
+
+    def test_lint_error_denies_when_there_is_no_review_yet(self):
+        self.duplicates_inside()
+        self.assertDenied(self.run_gate(), "Decision lint failed in", "acme-dup")
+
+    def test_a_clean_repo_with_decision_roots_is_allowed_after_a_ready_review(self):
+        self.config({"decision_roots": ["docs/decisions"]})
+        decision(self.repo, "docs/decisions/ok.md", "acme-ok")
+        self.ready()
+        done = self.run_gate()
+        self.assertEqual(done.stdout, "")
+
+    def test_lint_warnings_alone_do_not_deny(self):
+        self.config({"decision_roots": ["docs/decisions"]})
+        decision(self.repo, "docs/decisions/ok.md", "acme-ok")
+        decision(self.repo, "docs/decisions/nosum.md", "acme-nosum", summary='""')
+        self.ready()
+        self.assertEqual(self.run_gate().stdout, "")
+
+    def test_no_decision_roots_means_no_lint(self):
+        decision(self.repo, "docs/decisions/a.md", "acme-dup")
+        decision(self.repo, "docs/decisions/b.md", "acme-dup")
+        self.ready()
+        self.assertEqual(self.run_gate().stdout, "")  # no config at all
+        self.config({"aws_profiles": []})
+        self.ready()
+        self.assertEqual(self.run_gate().stdout, "")  # config without decision_roots
+
+    def test_an_error_outside_the_repo_does_not_deny_and_gives_one_notice(self):
+        widget = self.repo.parent / "widget"
+        self.config({"decision_roots": ["../widget/decisions"]})
+        decision(widget, "decisions/a.md", "widget-dup")
+        decision(widget, "decisions/b.md", "widget-dup")
+        self.ready()
+        done = self.run_gate()
+        self.assertAllowed(done)
+        lines = [ln for ln in done.stdout.splitlines() if ln.strip()]
+        self.assertEqual(len(lines), 1, done.stdout)
+        notice = json.loads(lines[0])["systemMessage"]
+        self.assertIn("../widget/decisions", notice)
+
+    def test_an_outside_error_is_not_noticed_when_the_review_is_missing_it_is_the_review_that_denies(self):
+        self.config({"decision_roots": ["../widget/decisions"]})
+        decision(self.repo.parent / "widget", "decisions/a.md", "widget-dup")
+        decision(self.repo.parent / "widget", "decisions/b.md", "widget-dup")
+        reason = self.assertDenied(self.run_gate(), "No noemeo-code-reviewer review")
+        self.assertNotIn("Decision lint failed", reason)
+
+    def test_an_error_in_a_sibling_root_from_a_nested_worktree_names_the_configured_root(self):
+        wt = self.repo.parent / ".worktrees" / "w" / "wt"
+        wt.parent.mkdir(parents=True)
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "--detach", str(wt)],
+                       check=True, capture_output=True)
+        self.config({"decision_roots": ["../shared/decisions"]}, wt)
+        shared = self.repo.parent / "shared"  # beside the main checkout only
+        decision(shared, "decisions/a.md", "shared-dup")
+        decision(shared, "decisions/b.md", "shared-dup")
+        self.ready(wt)
+        done = self.run_gate(cwd=wt)
+        self.assertAllowed(done)
+        lines = [ln for ln in done.stdout.splitlines() if ln.strip()]
+        self.assertEqual(len(lines), 1, done.stdout)
+        self.assertIn("(../shared/decisions)", json.loads(lines[0])["systemMessage"])
+
+    def test_an_error_inside_the_repo_still_denies_beside_an_outside_root(self):
+        self.config({"decision_roots": ["docs/decisions", "../widget/decisions"]})
+        decision(self.repo, "docs/decisions/a.md", "acme-dup")
+        decision(self.repo, "docs/decisions/b.md", "acme-dup")
+        decision(self.repo.parent / "widget", "decisions/c.md", "widget-ok")
+        self.ready()
+        self.assertDenied(self.run_gate(), "acme-dup")
+
+    def test_an_internal_lint_failure_does_not_deny(self):
+        broken = self.repo.parent / "hooks-broken"
+        broken.mkdir()
+        for name in ("review_gate.py", "review_state.py", "pyfloor.py"):
+            (broken / name).write_text((HOOKS / name).read_text())
+        (broken / "decisions.py").write_text(
+            "def load(project):\n    raise RuntimeError('boom')\n"
+        )
+        self.duplicates_inside()
+        self.ready()
+        done = self.run_gate(broken)
+        self.assertAllowed(done)
+        self.assertIn("Decision lint failed internally", json.loads(done.stdout)["systemMessage"])
+
+    def test_lint_error_denies_even_when_the_base_is_unknown(self):
+        lone = self.repo.parent / "lone"  # no remote: no base to review against
+        lone.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(lone)], check=True, capture_output=True)
+        self.config({"decision_roots": ["docs/decisions"]}, lone)
+        decision(lone, "docs/decisions/a.md", "acme-dup")
+        decision(lone, "docs/decisions/b.md", "acme-dup")
+        self.assertDenied(self.run_gate(cwd=lone, args="--fill"), "Decision lint failed in", "acme-dup")
+
+    def test_no_base_and_a_clean_repo_is_still_allowed(self):
+        lone = self.repo.parent / "lone"
+        lone.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(lone)], check=True, capture_output=True)
+        self.config({"decision_roots": ["docs/decisions"]}, lone)
+        decision(lone, "docs/decisions/ok.md", "acme-ok")
+        self.assertEqual(self.run_gate(cwd=lone, args="--fill").stdout, "")
+
+    def outside_duplicates(self):
+        widget = self.repo.parent / "widget"
+        self.config({"decision_roots": ["../widget/decisions"]})
+        decision(widget, "decisions/a.md", "widget-dup")
+        decision(widget, "decisions/b.md", "widget-dup")
+
+    def test_a_root_inside_the_repo_that_is_a_symlink_outside_it_denies(self):
+        ext = self.repo.parent / "ext"
+        decision(ext, "a.md", "ext-dup")
+        decision(ext, "b.md", "ext-dup")
+        (self.repo / "decs").symlink_to("../ext")
+        self.config({"decision_roots": ["decs"]})
+        self.ready()
+        self.assertDenied(self.run_gate(), "Decision lint failed in", "ext-dup")
+
+    def test_the_outside_notice_is_printed_when_the_base_is_unknown(self):
+        lone = self.repo.parent / "lone"
+        lone.mkdir()
+        subprocess.run(["git", "init", "-q", "-b", "main", str(lone)], check=True, capture_output=True)
+        self.config({"decision_roots": ["../widget/decisions"]}, lone)
+        decision(self.repo.parent / "widget", "decisions/a.md", "widget-dup")
+        decision(self.repo.parent / "widget", "decisions/b.md", "widget-dup")
+        done = self.run_gate(cwd=lone, args="--fill")
+        self.assertAllowed(done)
+        self.assertIn("../widget/decisions", json.loads(done.stdout)["systemMessage"])
+
+    def test_the_outside_notice_is_appended_when_there_is_no_review(self):
+        self.outside_duplicates()
+        reason = self.assertDenied(self.run_gate(), "No noemeo-code-reviewer review")
+        self.assertIn("Decision lint: errors in decision roots outside this repo (../widget/decisions)", reason)
+        self.assertTrue(reason.rstrip().endswith("in their repo."))
+
+    def test_the_outside_notice_is_appended_when_the_review_is_not_ready(self):
+        from review_state import record
+
+        self.outside_duplicates()
+        self.assertTrue(record(self.repo, "Not ready", "needs work"))
+        reason = self.assertDenied(self.run_gate(), "Not ready", "needs work")
+        self.assertIn("(../widget/decisions)", reason)
+
+    def test_a_denial_without_outside_errors_carries_no_notice(self):
+        reason = self.assertDenied(self.run_gate(), "No noemeo-code-reviewer review")
+        self.assertNotIn("Decision lint", reason)
+
+    def with_superseded(self, root="docs/decisions", base=None):
+        base = base or self.repo
+        decision(base, f"{root}/old.md", "acme-old", status="superseded")
+        decision(base, f"{root}/new.md", "acme-new", supersedes='["acme-old"]')
+
+    def test_a_superseded_reference_in_claude_md_denies(self):
+        self.config({"decision_roots": ["docs/decisions"]})
+        self.with_superseded()
+        (self.repo / "CLAUDE.md").write_text("# Acme\nSee acme-old.\n")
+        self.ready()
+        self.assertDenied(
+            self.run_gate(),
+            "CLAUDE.md:2: refers to acme-old, which is superseded; superseded by acme-new")
+
+    def test_a_superseded_reference_in_agents_md_denies_when_the_decisions_live_outside(self):
+        self.config({"decision_roots": ["../widget/decisions"]})
+        self.with_superseded("decisions", self.repo.parent / "widget")
+        (self.repo / "AGENTS.md").write_text("acme-old\n")
+        self.ready()
+        self.assertDenied(self.run_gate(), "AGENTS.md:1: refers to acme-old")
+
+    def test_a_reference_that_only_warns_does_not_deny(self):
+        self.config({"decision_roots": ["docs/decisions"]})
+        decision(self.repo, "docs/decisions/p.md", "acme-prop", status="proposed")
+        (self.repo / "CLAUDE.md").write_text("acme-prop and decision 0008\n")
+        self.ready()
+        self.assertEqual(self.run_gate().stdout, "")
+
+    def test_no_decision_roots_means_instruction_files_are_not_linted(self):
+        self.with_superseded()
+        (self.repo / "CLAUDE.md").write_text("acme-old\n")
+        self.ready()
+        self.assertEqual(self.run_gate().stdout, "")
+
+
+class StopRemoved(unittest.TestCase):
+    """No hook runs tests any more: the plugin registers no Stop event."""
+
+    def test_hooks_json_has_no_stop_event(self):
+        hooks = json.loads((HOOKS / "hooks.json").read_text())["hooks"]
+        self.assertNotIn("Stop", hooks)
+
+    def test_no_hook_command_mentions_the_removed_scripts(self):
+        hooks = json.loads((HOOKS / "hooks.json").read_text())["hooks"]
+        commands = [h["command"] for entries in hooks.values() for e in entries for h in e["hooks"]]
+        for name in ("stop_tests.py", "touched.py"):
+            self.assertFalse([c for c in commands if name in c], name)
+
+    def test_every_hook_command_names_an_existing_file(self):
+        hooks = json.loads((HOOKS / "hooks.json").read_text())["hooks"]
+        for event, entries in hooks.items():
+            for entry in entries:
+                for h in entry["hooks"]:
+                    script = h["command"].replace('"${CLAUDE_PLUGIN_ROOT}"/', "").split()[0]
+                    self.assertTrue((HOOKS.parent / script).is_file(), f"{event}: {h['command']}")
+
+
 if __name__ == "__main__":
     unittest.main()

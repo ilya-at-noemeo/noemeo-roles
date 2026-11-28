@@ -29,7 +29,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HOOKS))
 
 CLOSED = ("guard.py", "review_gate.py")
-OPEN = ("decision_delivery.py", "stop_tests.py", "agent_usage.py", "review_record.py")
+OPEN = ("decision_delivery.py", "agent_usage.py", "review_record.py")
 ENTRY_POINTS = CLOSED + OPEN + ("decisions.py",)
 OLD = Path("/usr/bin/python3")
 

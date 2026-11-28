@@ -76,15 +76,6 @@ def deliver(event, cwd, project):
                                  "Run decisions.py lint."}
 
 
-def mark(event, cwd, project):
-    """Record that this session may have changed the repo, for the Stop
-    hook; a failure to record never denies the tool."""
-    try:
-        run("touched.py", event, cwd, project)
-    except Exception:
-        pass
-
-
 def dispatch(event):
     kind = event["hook_event_name"]
     cwd = Path(event["cwd"])
@@ -105,7 +96,6 @@ def dispatch(event):
         # The session's policy always applies; a command run in another
         # checkout must also pass that checkout's own.
         projects = list(dict.fromkeys([project, project_dir(cwd)]))
-        mark(event if name != "apply_patch" else {**event, "tool_name": "Write"}, cwd, project)
         if name == "apply_patch":
             command = data.get("command", data.get("input", ""))
             writes = [{**event, "tool_name": "Write", "tool_input": {"file_path": path}}
@@ -158,8 +148,6 @@ def dispatch(event):
             return {"decision": "block", "reason": "\n".join(messages)}
         if notices:
             return {"systemMessage": "\n".join(notices)}
-    if kind == "Stop":
-        return run("stop_tests.py", event, cwd, project, 290)
     if kind == "SubagentStop":
         agent = event.get("agent_type", "").split(":")[-1]
         # Do not parse Codex transcripts as Claude transcripts, or record a
@@ -207,7 +195,7 @@ def main():
                 "hookEventName": kind, "permissionDecision": "deny",
                 "permissionDecisionReason": reason,
             }}))
-        elif kind in ("Stop", "PostToolUse"):
+        elif kind == "PostToolUse":
             print(json.dumps({"decision": "block", "reason": reason}))
         else:
             print(json.dumps({"systemMessage": reason}))

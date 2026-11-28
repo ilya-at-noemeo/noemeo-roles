@@ -7,35 +7,29 @@ lifecycle event whatever the model decides.
 | Event | Hook | Does |
 | --- | --- | --- |
 | PreToolUse | `guard.py` | Denies `rm -rf`, force-pushes, `git clean -f`, and Bash or file-tool access to secrets: `.env`/`.env.*` (not `.env.example`), `*.pem`, `.certs/`, `.aws/credentials`. Commit messages and PR bodies that only mention them are allowed. In a repo that lists its AWS profiles, also denies `aws`/`terraform` commands that don't use one. |
-| SessionStart | `session_context.sh` | Adds branch, uncommitted files, recent commits, open GitHub issues, the last failing test run, `roles/working-agreement.md` and, where the repo lists `decision_roots`, the decision index and its always-on decisions to the session. |
-| PreToolUse | `review_gate.py` | Before `gh pr create` (or its alias `gh pr new`), denies unless `noemeo-code-reviewer`'s latest review of the change *as it is now* says Ready or Ready with nits; tells Claude to run the reviewer otherwise. Fails closed: a mention counts unless it sits wholly in a heredoc body or quoted string, the command runs no shell, interpreter or other runner (`sh -c`, `python`, `xargs`, `ssh`, `$VAR`, ...) and no `$(`/backtick comes before it -- so a commit message naming it passes, anything else is denied. |
+| SessionStart | `session_context.sh` | Adds branch, uncommitted files, recent commits, open GitHub issues, `roles/working-agreement.md` and, where the repo lists `decision_roots`, the decision index and its always-on decisions to the session. |
+| PreToolUse | `review_gate.py` | Before `gh pr create` (or its alias `gh pr new`), denies unless `noemeo-code-reviewer`'s latest review of the change *as it is now* says Ready or Ready with nits; tells Claude to run the reviewer otherwise. In a repo that lists `decision_roots`, also denies while the decision lint has errors about files in the repo (errors in roots outside it are a notice). Fails closed: a mention counts unless it sits wholly in a heredoc body or quoted string, the command runs no shell, interpreter or other runner (`sh -c`, `python`, `xargs`, `ssh`, `$VAR`, ...) and no `$(`/backtick comes before it -- so a commit message naming it passes, anything else is denied. |
 | SubagentStop | `review_record.py` | When `noemeo-code-reviewer` finishes, records its verdict against a fingerprint of the repo it names: the content of every file changed since the merge-base with the PR base, untracked files included. It records against the repo's default bases (`origin/HEAD`, `origin/dev`, `origin/main`) and any remote branch the branch is stacked on (in its history, not yet in a default base), so a PR targeting another open branch can pass the gate. A stacked base that has gained commits since isn't in the branch's history: rebase onto it, then review. Committing reviewed changes keeps the fingerprint; any further edit voids it. Records live in the repo's git directory (`noemeo-reviews.jsonl`), never in the tree. The report is read from the reviewer's transcript, not `last_assistant_message`: a reviewer that hands its report back with SubagentHandback stops before the hand-back reaches the transcript, and that field still holds an earlier run's report or none. So the hook hands the event to a detached copy of itself, which waits (up to two minutes) until the transcript ends with this run's report. What it records is the state when the reviewer stopped, so edits made while it waits don't pass as reviewed: the hook fingerprints the session's repo and every repo the reviewer's prompts name by absolute path, and a repo only the report names isn't recorded. With no transcript (the Codex adapter) the report is read from `last_assistant_message` and recorded at once. Each stop's outcome -- waiting, what was recorded, or why nothing was -- is appended to `~/.claude/noemeo-review-record.jsonl` (or `NOEMEO_REVIEW_RECORD_LOG`), Codex runs included; the gate names it when it finds no review. Its matcher is the regex `(^\|:)noemeo-code-reviewer$`: a plugin agent's type is scoped (`noemeo:noemeo-code-reviewer`), and a matcher of only letters and hyphens is compared exactly, so the plain name never fires. |
 | SubagentStart | `decisions.py subagent-start` | Where the repo lists `decision_roots`, gives each subagent the same decision index and always-on decisions as session start (as additionalContext), recorded as delivered to that subagent. Prints nothing otherwise, and never disturbs a subagent's start. |
 | PreToolUse, PostToolUse | `decision_delivery.py` | In a repo that lists `decision_roots`, delivers the decisions in scope of a tool call: a binding decision denies the first matching edit, write or command once, with its text as the reason, and the retry passes; a descriptive one is added after the first matching read or edit. A decision is delivered again only when its content changed or the context that got it is gone. A failure to deliver prints a message and never denies. Format, scope and limits: [decisions.md](decisions.md). |
 | PostToolUse | `ruff_touched_file.sh` | `ruff check --fix` then `ruff format` on each edited `.py` file; unfixable lint goes back to Claude. |
-| PreToolUse | `touched.py` | Records, per session, that the session may have changed its repo: every Edit, Write, MultiEdit or NotebookEdit, and every Bash command not on a short read-only list (git status/log/diff/show and the like, `ls`, `cat`, `grep`, `find` without `-exec`/`-delete`, `gh ... view`/`list`, with no redirect into a file). Anything the list can't vouch for counts. The mark is `claude-touched/<session_id>` in the repo's git directory; a subagent's calls carry its parent's session id, so they mark the parent. Never denies. Limits: only those tools mark, so an edit through another tool (an MCP server's file or shell tool, a Codex tool other than `exec_command` or `apply_patch`) doesn't, and the list guards against accidents, not against a command built to slip past it. |
-| Stop | `stop_tests.py` | `pytest -x -q` plus the repo's `stop_pytest_args`, and the decision lint where the repo lists `decision_roots`; a failure blocks the turn from ending and is handed back. Runs only for a session `touched.py` marked since its last green stop, so a session that only read is never blocked on another session's work in the same checkout; an event without a session id runs as before. The mark is removed after a green run and kept after a red one, so the session's next stop runs again; a session that ends red leaves its empty mark file behind. Also skipped when the tree is unchanged since the last green run. |
 | SubagentStop | `agent_usage.py` | For every subagent, appends one JSON line to `~/.claude/noemeo-agent-usage.jsonl` (or `$NOEMEO_AGENT_USAGE_LOG`): agent type and task, repo, model, input and cache tokens, characters written, tool calls and duration, read from the subagent's own transcript. Output tokens aren't logged: the transcript usually keeps a streamed message's usage from the start of the stream, so its output counts are mostly near zero. A resumed agent logs its running total, so the last line per agent id is its total. Never blocks. |
 
-A repo opts in to the last two by having what they need, nothing else:
+A repo opts in to ruff by having what it needs, nothing else: a
+`[tool.ruff]` table in its `pyproject.toml` and ruff in its `.venv` (a
+dev dependency). Without both, edits aren't touched -- so adopting it is
+a deliberate one-time format commit, not drift. A linked worktree
+without ruff in its `.venv` while its main checkout has it (a fresh,
+uninstalled worktree) gets a one-line warning once per session rather
+than a silent skip; `noemeo-worktree` makes worktrees with their
+dependencies installed.
 
-- **ruff:** a `[tool.ruff]` table in its `pyproject.toml` and ruff in its
-  `.venv` (a dev dependency). Without both, edits aren't touched -- so
-  adopting it is a deliberate one-time format commit, not drift.
-- **tests:** pytest in its `.venv`.
-
-A linked worktree without the tool in its `.venv` while its main
-checkout has it (a fresh, uninstalled worktree) gets a one-line warning
-once per session rather than a silent skip; `noemeo-worktree` makes
-worktrees with their dependencies installed.
-
-A repo can add pytest arguments for the Stop hook in
-`.claude/noemeo-guard.json`, e.g. to leave slow browser tests to review
-and CI:
-
-```json
-{ "stop_pytest_args": ["-m", "not browser"] }
-```
+No hook runs the tests. A session runs them when asked to, and as part
+of `noemeo-deliver`; before a PR, the gate's required
+`noemeo-code-reviewer` review runs the repo's checks. A turn that ends
+without a PR is not checked: the checkout's working tree is shared, so
+a hook that ran the suite at every stop blocked sessions that changed
+nothing on another session's work in progress.
 
 A repo that keeps decisions lists their folders (relative to the repo,
 sibling checkouts allowed; from a worktree, see [decisions.md](decisions.md))
@@ -104,7 +98,7 @@ a non-blocking error and so leave the guard silently off:
   which denies the tool call. The guard runs on reads too, so below
   3.12 every Read, Bash, Edit, Write, Grep and Glob call is refused
   until the PATH is fixed.
-- `decision_delivery.py`, `stop_tests.py`, `agent_usage.py` and
+- `decision_delivery.py`, `agent_usage.py` and
   `review_record.py` print the reason as a systemMessage and allow.
 - `decisions.py session-start` prints it as session context;
   `decisions.py subagent-start` gives it to the subagent as context;

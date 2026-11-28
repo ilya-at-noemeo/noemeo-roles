@@ -402,59 +402,22 @@ class CodexInstallTest(unittest.TestCase):
             self.assertEqual(config.read_text(), "# existing settings\n")
 
 
-class CodexSessionMarkTest(unittest.TestCase):
-    """PreToolUse records the session for the Stop hook (hooks/touched.py)."""
+class CodexNoStopTest(unittest.TestCase):
+    """No hook runs tests any more, so Codex gets no Stop hook either."""
 
-    def event(self, repo, tool, data, session="codex-1"):
-        return {"hook_event_name": "PreToolUse", "cwd": str(repo), "session_id": session,
-                "tool_name": tool, "tool_input": data}
-
-    def marker(self, repo, session="codex-1"):
-        git_dir = subprocess.run(["git", "-C", str(repo), "rev-parse", "--absolute-git-dir"],
-                                 capture_output=True, text=True, check=True).stdout.strip()
-        return Path(git_dir) / "claude-touched" / session
-
-    def test_mutating_bash_and_apply_patch_mark_the_session(self):
-        cases = {
-            "Bash": {"command": "touch made.txt"},
-            "apply_patch": {"command": "*** Begin Patch\n*** Add File: made.py\n+x\n*** End Patch"},
-            "exec_command": {"cmd": "touch made.txt"},
-        }
-        for tool, data in cases.items():
-            with self.subTest(tool=tool), tempfile.TemporaryDirectory() as tmp:
-                repo = git_repo(Path(tmp))
-                result = adapter.dispatch(self.event(repo, tool, data))
-                self.assertFalse(adapter.denied(result))
-                self.assertTrue(self.marker(repo).exists())
-
-    def test_read_only_bash_does_not_mark(self):
+    def test_generated_hooks_json_registers_no_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = git_repo(Path(tmp))
-            adapter.dispatch(self.event(repo, "Bash", {"command": "git status --short"}))
-            self.assertFalse(self.marker(repo).exists())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(installer.main([str(repo)]), 0)
+            hooks = json.loads((repo / ".codex/hooks.json").read_text())["hooks"]
+            self.assertNotIn("Stop", hooks)
+            self.assertEqual(sorted(hooks), ["PostToolUse", "PreToolUse", "SessionStart", "SubagentStop"])
 
-    def test_a_failing_marker_hook_never_denies_the_tool(self):
-        real_run = adapter.run
-
-        def run(name, *args, **kwargs):
-            if name == "touched.py":
-                raise RuntimeError("touched.py: boom")
-            return real_run(name, *args, **kwargs)
-
-        with tempfile.TemporaryDirectory() as tmp, patch.object(adapter, "run", side_effect=run):
-            repo = git_repo(Path(tmp))
-            for tool, data in (("Bash", {"command": "touch made.txt"}),
-                               ("apply_patch", {"command": "*** Begin Patch\n*** Add File: m.py\n+x\n*** End Patch"})):
-                with self.subTest(tool=tool):
-                    self.assertFalse(adapter.denied(adapter.dispatch(self.event(repo, tool, data))))
-            self.assertFalse(self.marker(repo).exists())
-
-    def test_apply_patch_is_marked_as_a_write(self):
-        with patch.object(adapter, "run", return_value=None) as run, tempfile.TemporaryDirectory() as tmp:
-            repo = git_repo(Path(tmp))
-            adapter.dispatch(self.event(repo, "apply_patch", {"command": "*** Begin Patch\n*** End Patch"}))
-            sent = [call.args[1] for call in run.call_args_list if call.args[0] == "touched.py"]
-            self.assertEqual([e["tool_name"] for e in sent], ["Write"])
+    def test_the_adapter_ignores_a_stop_event(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(adapter, "run") as run:
+            self.assertIsNone(adapter.dispatch({"hook_event_name": "Stop", "cwd": tmp, "session_id": "s"}))
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

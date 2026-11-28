@@ -50,12 +50,11 @@ run whether or not the model chooses to perform them:
   start, and each decision's text when an action first falls in
   its scope; a binding one is delivered before the action. Format and
   limits: [docs/decisions.md](docs/decisions.md).
-- **Ruff** (PostToolUse) and **tests before stop** (Stop), in repos
-  that opt in: lint fixed on every Python edit, and a failing test run
-  blocks the first attempt to end a turn and hands the failure back.
+- **Ruff** (PostToolUse), in repos that opt in: lint fixed on every
+  Python edit. No hook runs the tests: a session runs them when asked,
+  in `noemeo-deliver`, and through the review the PR gate requires.
 - **Session context** (SessionStart): branch, uncommitted files, recent
-  commits, open issues, last failing test run, and the working
-  agreement.
+  commits, open issues, and the working agreement.
 - **Agent usage log** (Claude Code only, SubagentStop): one JSON line
   per subagent run. Codex usage logging is not implemented.
 

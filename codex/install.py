@@ -87,7 +87,7 @@ def plan(root, repo):
     command = f"python3 {shlex.quote(str(root / 'codex' / 'hook_adapter.py'))}"
     hooks = {}
     for event, timeout in (("SessionStart", 15), ("PreToolUse", 30),
-                           ("PostToolUse", 60), ("Stop", 300), ("SubagentStop", 30)):
+                           ("PostToolUse", 60), ("SubagentStop", 30)):
         group = {"hooks": [{"type": "command", "command": command, "timeout": timeout}]}
         if event == "SubagentStop":
             group["matcher"] = "(^|:)noemeo-code-reviewer$"

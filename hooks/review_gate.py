@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """PreToolUse hook: before `gh pr create`, require a noemeo-code-reviewer
-review of the change as it is now.
+review of the change as it is now, and, in a repo that lists
+`decision_roots`, a clean decision lint (errors about files outside the
+repo are a notice only).
 
 Looks up the repo the command runs in (a leading `cd <dir> &&`, else the
 session's working directory), its PR base (`--base`/`-B`, else the
@@ -21,6 +23,7 @@ denial, never a PR without a review.
 """
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -183,6 +186,52 @@ def _repo_and_base(command: str, args: list[str], cwd: Path) -> tuple[Path | Non
     return repo, bases[0] if bases else None
 
 
+def _inside(path: Path, base: Path) -> bool:
+    """Lexically, as decisions.root_dir decides: a root inside the checkout
+    may be a symlink pointing elsewhere, and it stays the checkout's own."""
+    try:
+        Path(os.path.normpath(path)).relative_to(os.path.normpath(base))
+        return True
+    except ValueError:
+        return False
+
+
+def _lint(repo: Path) -> tuple[list[str], str | None]:
+    """Decision lint errors about files in `repo`, and a one-line notice
+    naming decision roots outside it that have errors -- only where the
+    repo lists `decision_roots`. An internal failure blocks nothing."""
+    try:
+        config = json.loads((repo / ".claude" / "noemeo-guard.json").read_text())
+        roots = config.get("decision_roots")
+    except (OSError, ValueError, AttributeError):
+        return [], None
+    if not roots or not isinstance(roots, list):
+        return [], None
+    try:
+        import decisions
+
+        repo = repo.resolve()
+        located, _warnings = decisions.lint_corpus_located(decisions.load(repo), repo)
+        blocking, outside = [], []
+        for message, sources in located:
+            if not sources or any(_inside(s, repo) for s in sources):
+                blocking.append(message)
+                continue
+            named = [
+                r for r in roots
+                if isinstance(r, str)
+                and any(_inside(s, decisions.root_dir(repo, r)) for s in sources)
+            ] or [str(Path(sources[0]).parent)]
+            outside.extend(r for r in named if r not in outside)
+        notice = (
+            f"Decision lint: errors in decision roots outside this repo ({', '.join(outside)}); "
+            "run decisions.py lint in their repo."
+        ) if outside else None
+        return blocking, notice
+    except Exception as e:  # noqa: BLE001
+        return [], f"Decision lint failed internally ({e!r}); run decisions.py lint."
+
+
 def main() -> None:
     event = json.load(sys.stdin)
     if event.get("tool_name") != "Bash":
@@ -192,17 +241,29 @@ def main() -> None:
     if args is None:
         return
     repo, base = _repo_and_base(command, args, Path(event.get("cwd") or "."))
-    if repo is None or base is None:
+    if repo is None:
         return
-    review = latest(repo, base)
-    if review and review.get("verdict") in ("Ready", "Ready with nits"):
+    errors, notice = _lint(repo)
+    if errors:
+        _deny(
+            f"Decision lint failed in {repo} (python3 hooks/decisions.py lint). "
+            "Fix these before opening the PR:\n\n" + "\n".join(f"error: {e}" for e in errors)
+        )
+        return
+    # The notice rides on whatever this hook prints: a denial's reason, or
+    # a systemMessage when the command is let through.
+    extra = f"\n\n{notice}" if notice else ""
+    review = latest(repo, base) if base is not None else None
+    if base is None or (review and review.get("verdict") in ("Ready", "Ready with nits")):
+        if notice:
+            print(json.dumps({"systemMessage": notice}))
         return
     if review:
         _deny(
             f"The last noemeo-code-reviewer review of this exact change in {repo} said "
             f"\"{review.get('verdict')}\": {review.get('summary', '')}\n"
             "Fix its findings, then have noemeo-code-reviewer review the change again "
-            "before opening the PR."
+            f"before opening the PR.{extra}"
         )
         return
     _deny(
@@ -213,7 +274,7 @@ def main() -> None:
         f"{base} has gained commits since this branch was based on it, rebase onto it first: "
         "a review is recorded only against bases already in the branch's history. A review "
         "that just finished can take up to two minutes to be recorded: wait and retry before "
-        f"reviewing again. {LOG} says what each recent review recorded, or why it didn't."
+        f"reviewing again. {LOG} says what each recent review recorded, or why it didn't.{extra}"
     )
 
 

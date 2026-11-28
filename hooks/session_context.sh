@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SessionStart: prints branch, working-tree state, recent commits, open
-# GitHub issues, the last failing test run (from stop_tests.py) and the
-# working agreement (roles/working-agreement.md) --
+# GitHub issues and the working agreement (roles/working-agreement.md) --
 # stdout becomes context for the session. Every part is best-effort, and
 # outside a git repo it prints nothing.
 set -u
@@ -37,13 +36,6 @@ if command -v gh >/dev/null 2>&1; then
     echo "Open GitHub issues:"
     printf '%s\n' "$issues"
   fi
-fi
-
-failure="$(git rev-parse --absolute-git-dir 2>/dev/null)/claude-tests-last-failure"
-if [ -s "$failure" ]; then
-  echo
-  echo "Last test run FAILED (as of $(date -r "$failure" '+%Y-%m-%d %H:%M')); tail:"
-  tail -25 "$failure"
 fi
 
 # The rules every role follows, from this copy of noemeo-roles, so

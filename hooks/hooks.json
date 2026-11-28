@@ -1,5 +1,5 @@
 {
-  "description": "Noemeo guard rails for every repo: deny destructive commands and secret access; repo state at session start; a PR only after noemeo-code-reviewer has reviewed the change as it is; each subagent's usage logged; in repos that opt in, ruff on each edited Python file and, for a session that changed the repo, pytest before a turn can end; in repos that configure decision roots, binding decisions are delivered before an action in their scope and the rest after a read or edit, and each subagent starts with the decision index and the always-on decisions.",
+  "description": "Noemeo guard rails for every repo: deny destructive commands and secret access; repo state at session start; a PR only after noemeo-code-reviewer has reviewed the change as it is (and, where decision roots are configured, the decision lint is clean); each subagent's usage logged; in repos that opt in, ruff on each edited Python file; in repos that configure decision roots, binding decisions are delivered before an action in their scope and the rest after a read or edit, and each subagent starts with the decision index and the always-on decisions.",
   "hooks": {
     "SessionStart": [
       {
@@ -45,16 +45,6 @@
         ]
       },
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/touched.py",
-            "timeout": 10
-          }
-        ]
-      },
-      {
         "matcher": "Bash",
         "hooks": [
           {
@@ -83,18 +73,6 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/ruff_touched_file.sh",
             "timeout": 30
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/stop_tests.py",
-            "timeout": 300,
-            "statusMessage": "Running tests before finishing..."
           }
         ]
       }

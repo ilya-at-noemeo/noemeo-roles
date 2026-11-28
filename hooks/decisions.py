@@ -71,7 +71,7 @@ def _markdown_files(base: Path) -> list[Path]:
     return sorted(found)
 
 
-def _root_dir(project: Path, root: str) -> Path:
+def root_dir(project: Path, root: str) -> Path:
     """Where a configured root lives. A relative root that leaves the
     checkout (a sibling such as `../shared/decisions`) is read beside the
     main repository when `project` is a linked worktree, since worktrees
@@ -111,7 +111,7 @@ def load(project: Path) -> Corpus:
     for root in roots:
         if not isinstance(root, str):
             continue
-        base = _root_dir(project, root)
+        base = root_dir(project, root)
         if not base.is_dir():
             corpus.missing_roots.append(root)
             continue

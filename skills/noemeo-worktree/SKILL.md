@@ -7,7 +7,7 @@ description: Creates and removes parallel git worktrees of a Noemeo repo that ar
 
 Use `${CLAUDE_SKILL_DIR}/scripts/noemeo-worktree` instead of a bare
 `git worktree add`, which leaves a checkout with no `.venv`: the plugin's
-ruff and Stop-test hooks then don't run there.
+ruff hook then doesn't run there, and neither do the tests.
 
 From anywhere inside the repo:
 
@@ -28,8 +28,8 @@ From anywhere inside the repo:
   top of its branch's.
 - Work in it from a **new Claude session started in the worktree**, and
   tell the user so with the printed path. The current session keeps its
-  project directory: its `CLAUDE.md` stays main's and the Stop hook keeps
-  testing main's tree, not the worktree's edits.
+  project directory: its `CLAUDE.md` stays main's, not the
+  worktree's.
 - `remove` refuses while the worktree has modified or untracked files,
   and deletes the branch only if it's merged. Report the "kept branch"
   message to the user rather than forcing either.

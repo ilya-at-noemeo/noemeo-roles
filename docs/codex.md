@@ -56,7 +56,7 @@ in the CLI). No trust entries, bypass switches, global settings, or sandbox
 permissions are changed by the installer. Hook trust is a user action.
 
 The adapter delegates to the same guard, review fingerprint/record/gate,
-session-context, ruff and Stop-test implementations Claude uses. It handles
+session-context and ruff implementations Claude uses. It handles
 Codex's patch tool and normalizes shell arguments. Only a named
 `noemeo-code-reviewer` SubagentStop event with an actual final report can
 record a review. Claude and Codex use the same Git review records, so
@@ -80,8 +80,7 @@ Before relying on enforcement, verify in a fresh trusted session:
 3. In a disposable repository, confirm PR creation without approval is
    denied before any network call; a named reviewer records its verdict.
 4. Confirm a later file edit invalidates approval.
-5. In an opted-in fixture, confirm patch edits run ruff and a failing test
-   causes a Stop continuation.
+5. In an opted-in fixture, confirm patch edits run ruff.
 
 ## Decisions
 
