@@ -76,6 +76,15 @@ def deliver(event, cwd, project):
                                  "Run decisions.py lint."}
 
 
+def mark(event, cwd, project):
+    """Record that this session may have changed the repo, for the Stop
+    hook; a failure to record never denies the tool."""
+    try:
+        run("touched.py", event, cwd, project)
+    except Exception:
+        pass
+
+
 def dispatch(event):
     kind = event["hook_event_name"]
     cwd = Path(event["cwd"])
@@ -96,6 +105,7 @@ def dispatch(event):
         # The session's policy always applies; a command run in another
         # checkout must also pass that checkout's own.
         projects = list(dict.fromkeys([project, project_dir(cwd)]))
+        mark(event if name != "apply_patch" else {**event, "tool_name": "Write"}, cwd, project)
         if name == "apply_patch":
             command = data.get("command", data.get("input", ""))
             writes = [{**event, "tool_name": "Write", "tool_input": {"file_path": path}}

@@ -13,12 +13,20 @@ leave slow browser tests to review and CI:
 
     {"stop_pytest_args": ["-m", "not browser"]}
 
-Skipped when the working tree is identical to the last state that passed
-(a question-only turn, or nothing changed since the last green run),
-keyed on a hash of HEAD, `git diff HEAD` and untracked files. State
-lives in the git dir, per clone: claude-tests-green (hash of the last
-passing tree), claude-tests-last-failure (shown by session_context.sh)
-and claude-tests-skip-warned (the session last warned about no .venv).
+Runs only for a session that may have changed the repo since its last
+green stop: touched.py (PreToolUse) marks each Edit/Write and each Bash
+command not on its read-only list. The working tree is shared, so a
+session that only read or answered questions is never blocked on
+another session's work in progress. An event without a session_id runs
+as before.
+
+Also skipped when the working tree is identical to the last state that
+passed, keyed on a hash of HEAD, `git diff HEAD` and untracked files.
+State lives in the git dir, per clone: claude-touched/<session_id>
+(this session may have changed the repo), claude-tests-green (hash of
+the last passing tree), claude-tests-last-failure (shown by
+session_context.sh) and claude-tests-skip-warned (the session last
+warned about no .venv).
 """
 
 import hashlib
@@ -33,6 +41,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pyfloor  # noqa: E402
 
 pyfloor.check("open", "stop_tests.py")  # before anything that needs 3.12
+
+import touched  # noqa: E402
 
 TIMEOUT_S = 280  # under the hook's own 300s timeout
 
@@ -142,6 +152,10 @@ def main() -> None:
         git_dir = Path(git("rev-parse", "--absolute-git-dir").strip())
     except (OSError, subprocess.CalledProcessError):
         return  # not a git repo
+    session_id = payload.get("session_id") or ""
+    mark = touched.marker(git_dir, session_id) if session_id else None
+    if mark and not mark.exists():
+        return  # this session changed nothing since its last green stop
     errors = lint_errors()
     if errors:
         print(
@@ -169,6 +183,8 @@ def main() -> None:
     extra = repo_pytest_args()
     current = tree_hash()
     if green_file.exists() and green_file.read_text().strip() == current:
+        if mark:
+            mark.unlink(missing_ok=True)
         return
 
     try:
@@ -192,11 +208,12 @@ def main() -> None:
         print(json.dumps({"systemMessage": f"Stop hook: pytest took over {TIMEOUT_S}s; skipped."}))
         return
 
-    if proc.returncode == 0:
-        green_file.write_text(current)
-        failure_file.unlink(missing_ok=True)
-        return
-    if proc.returncode == 5:  # no tests collected
+    if proc.returncode in (0, 5):  # 5: no tests collected
+        if proc.returncode == 0:
+            green_file.write_text(current)
+            failure_file.unlink(missing_ok=True)
+        if mark:
+            mark.unlink(missing_ok=True)
         return
 
     tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-60:])
