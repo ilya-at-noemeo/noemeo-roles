@@ -21,11 +21,43 @@ the user in one line when each step starts.
 - A non-trivial design (new boundaries, data custody, a new service or
   provider) goes through `noemeo-design-review` first. A design that
   still needs deciding goes to `noemeo-backend-architect`, not into code.
+- Make the door call (see "Merge danger" below): a one-way door is
+  named in the plan and is the user's to confirm before you build it.
 - Ask the user only what's undecided and theirs to decide: scope, data
   use, paid calls and their budget. A choice with a conventional
   default is made and stated.
 
-**Exit:** a short plan the user has seen, with its open decisions settled.
+**Exit:** a short plan the user has seen, with its open decisions
+settled and, for a one-way door, the user's confirmation.
+
+### Merge danger
+
+Every change gets two calls, made in the plan and restated in the PR:
+
+- **Door.** A **two-way door** is undone by reverting the merge. A
+  **one-way door** isn't, because something outside the branch has
+  already changed by the time you'd revert:
+  - stored data written in a new format that older code, or releases
+    still installed, must read;
+  - stored data deleted or migrated in place;
+  - a contract that other repos or clients still in use depend on,
+    removed or changed;
+  - anything sent, published or released, including what a merge
+    triggers on its own (a deploy, a package or app release, a message
+    to users).
+
+  A staged or flagged rollout is two-way only until the first write in
+  the new format. The repo's `CLAUDE.md` and decision log may name more
+  one-way changes; they count too.
+- **Blast radius.** What breaks if the change is wrong, and who
+  notices: users' data, installed clients, other repos, cost, or only
+  this repo's own checks.
+
+The author grading its own change is the weakest judge of it. Be most
+doubtful of "two-way, small blast radius", and name the reason for each
+call so a reader can disagree with it. Confirming a one-way door
+approves building it, not the deploy, release or send itself; those
+still need the approval the working agreement asks for.
 
 ## 2. Branch
 
@@ -100,6 +132,9 @@ for the user.
   each repo by absolute path. Give it:
   - what the change is for and the risky parts to probe, including
     each boundary it crosses and where the other side lives;
+  - your door call and blast radius, for it to confirm or challenge.
+    If review turns a two-way door into a one-way one, get the user's
+    confirmation before the PR;
   - what it may not do (paid calls, AWS calls, secrets).
 - An access change also gets `noemeo-iam-review`: when the diff touches
   an `aws_iam_*` resource, a policy document, a trust policy, or a
@@ -133,7 +168,10 @@ every branch.
   reads backticks and `$(` there as commands. It only skips a heredoc
   that feeds `git commit` or `gh pr`; a heredoc feeding anything else,
   `cat > file` included, is scanned.
-- The body covers:
+- The body opens with the merge danger: the door call and the blast
+  radius, each with its reason, and any change to them in review. The
+  user may merge as soon as a PR looks ready, so this comes before
+  anything else. Then it covers:
   - what changed and why;
   - the evidence (measured numbers, test counts);
   - the review rounds, and what was fixed or accepted;
