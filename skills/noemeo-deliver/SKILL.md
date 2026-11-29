@@ -155,6 +155,21 @@ every branch.
   it checks the session's working directory instead.
 - Several repos: open the PR others depend on first, and say the order
   in each body.
+- Mark a PR as a draft whenever it isn't ready to merge: the user may
+  merge any PR that looks ready, at any time.
+  - Open it with `--draft` if more is still to come on its branch: a
+    follow-up commit the user asked for, a fix waiting on a CI or
+    deploy check, or a dependent repo's PR that may change it.
+  - Before adding work to a PR that is already open, check its state
+    (`gh pr view <number> --json state`). If it is merged or closed,
+    start a new branch from the fresh base and a new PR; never push to
+    the merged branch. If it is open, mark it a draft
+    (`gh pr ready <number> --undo`) before the first new edit, not when
+    you push.
+  - Mark it ready (`gh pr ready <number>`) only after the reviewer's
+    Ready or Ready-with-nits verdict on the tree as it now stands
+    (step 5's confirming round), and tell the user it is ready. The
+    gate doesn't check `gh pr ready`, so this rule is the only guard.
 
 **Exit:** PR links in hand. Report them with what's left for the user:
 merging, deploying, and decisions the change surfaced. Never merge or
