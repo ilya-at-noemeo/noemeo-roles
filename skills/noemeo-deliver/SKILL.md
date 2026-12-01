@@ -23,6 +23,8 @@ the user in one line when each step starts.
   still needs deciding goes to `noemeo-backend-architect`, not into code.
 - Make the door call (see "Merge danger" below): a one-way door is
   named in the plan and is the user's to confirm before you build it.
+- Say whether the change moves files, adds a new kind of path or adds a
+  component. If so, step 3 checks decision scopes ("Decision scopes").
 - Ask the user only what's undecided and theirs to decide: scope, data
   use, paid calls and their budget. A choice with a conventional
   default is made and stated.
@@ -101,7 +103,74 @@ relative to this skill's base directory); read it before the first edit.
     succeeds, the brief is tracked or staged: ask the user before
     `git rm --cached CLAUDE.local.md`.
 
-**Exit:** the change works and the repo's checks pass.
+### Decision scopes
+
+A decision reaches an agent only where its scope matches, so a move can
+silence a rule without an error. Do this when the change:
+
+- moves, renames or deletes files or folders, within a repo or to another;
+- adds a kind of path no scope anticipated: a new top-level folder, a
+  package, a file type with its own rules;
+- adds or splits off a component: a service, package, contract, client,
+  repo, or anything deployed or versioned on its own;
+- renames or replaces a command that decisions name in `commands`;
+- renames a repo, changes `decision_roots`, or moves a document that
+  holds decisions.
+
+A new file or function inside a folder that existing globs cover isn't a
+trigger. The plan says whether the change is one; the check runs here, on
+the real diff (`git diff -M --name-status` against the merge base with
+the PR's base, plus untracked files).
+
+1. **List the decisions to look at**: those in this repo's
+   `decision_roots`, and in the roots that sibling checkouts'
+   `.claude/noemeo-guard.json` list, whose globs can match here (`repo`
+   names a repo this change touches, or is `"*"`). Marked sections of
+   documents count. If no roots anywhere apply, say so and skip the rest.
+2. **Find the candidates from both sides.**
+   - *From the old paths:* search the decisions' `paths` and `commands`
+     for what moved or went away. Don't rely on the tools for this.
+     `resolve --diff` lists a moved file only under its new path. `lint`
+     warns only when every glob of a decision is dead, and checks neither
+     `repo: "*"` nor a `repo` that names another checkout.
+   - *From the content, always:* for each tree that moved or was added,
+     say what it now holds (a contract, request handlers, model settings,
+     deployed code, a client). Then read every summary in the index
+     (`decisions.py index`), and open each decision that could govern
+     such a thing, **including those whose globs name neither path**. A
+     search by path can't find a decision that should have covered this
+     code and never did.
+3. **Judge by what each decision governs, not by where its files went.**
+   Read its text, its amendments and its review checks, and ask which
+   files could break each check. Following a moved file can be wrong: a
+   rule about deployed code doesn't move to a local adapter because one
+   file did, and its scope may have lacked the deployed side all along.
+4. **Check the repo.** Without `repo`, globs match only the repo that
+   holds the decision, so files that live in another repo, moved there or
+   there all along, need `repo`. That other repo must list this decision
+   root in its own `decision_roots`, or its sessions get nothing. If it
+   doesn't, propose that as its own change there.
+5. **Propose, one row per decision:** old scope, new scope, why, the
+   files each glob gained or lost, and anywhere else the new globs match.
+   Keep it narrow. Name the scopes that widen, the paths left dead on
+   purpose (code still to come), and the decisions you considered and
+   left alone. Report decision *text* that names old paths; don't edit it.
+6. **Wait for the owner's approval** of each current decision's scope.
+   Then change the scope alone and add the date to `origin`
+   (`noemeo-decisions` says what may change in place). It lands in this
+   change or, when the decisions live in another repo, in its own
+   reviewed PR; name it and the order in the PR body.
+7. **Verify.** Each glob matches a tracked file
+   (`git ls-files ':(glob)<glob>'` in the repo it is for) or is one left
+   dead on purpose, no scope lost a file it governs (compare with what
+   the old globs matched at the merge base), and
+   `decisions.py --project <repo> resolve --path <file>` returns the
+   decision in each repo it governs. In a linked worktree, a root in a
+   sibling repo is read from that repo's main checkout, so the new scopes
+   show there only once that checkout has them.
+
+**Exit:** the change works and the repo's checks pass, and each decision
+scope proposed is approved, or declined or deferred by the owner.
 
 ## 4. Tests: noemeo-test-engineer
 
@@ -135,6 +204,9 @@ for the user.
   - your door call and blast radius, for it to confirm or challenge.
     If review turns a two-way door into a one-way one, get the user's
     confirmation before the PR;
+  - the decision scopes you changed, proposed or judged unaffected, for
+    it to look for ones you missed. A decision a move left without
+    delivery is a defect unless the owner declined or deferred it;
   - what it may not do (paid calls, AWS calls, secrets).
 - An access change also gets `noemeo-iam-review`: when the diff touches
   an `aws_iam_*` resource, a policy document, a trust policy, or a
@@ -175,6 +247,9 @@ every branch.
   - what changed and why;
   - the evidence (measured numbers, test counts);
   - the review rounds, and what was fixed or accepted;
+  - for a change that triggers "Decision scopes": the scopes updated
+    with the owner's approval, those declined or deferred, or that none
+    needed it;
   - anything the change needs to go live (deploy order, a plugin
     update, another repo's PR first);
   - a test plan, with what's left unchecked marked as such;
