@@ -209,9 +209,9 @@ class FollowUpDocs(unittest.TestCase):
         self.assertIn("/usr/bin/python3", hooks)
         self.assertRegex(hooks, r"(?i)3\.9")
 
-    def test_plugin_version_is_0_26_1(self) -> None:
+    def test_plugin_version_is_0_26_2(self) -> None:
         manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
-        self.assertEqual(manifest["version"], "0.26.1")
+        self.assertEqual(manifest["version"], "0.26.2")
 
 
 class InstructionFileDocs(unittest.TestCase):
