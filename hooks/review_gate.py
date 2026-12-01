@@ -211,7 +211,9 @@ def _lint(repo: Path) -> tuple[list[str], str | None]:
         import decisions
 
         repo = repo.resolve()
-        located, _warnings = decisions.lint_corpus_located(decisions.load(repo), repo)
+        located, _warnings = decisions.lint_corpus_located(
+            decisions.load(repo), repo, check_paths=False
+        )
         blocking, outside = [], []
         for message, sources in located:
             if not sources or any(_inside(s, repo) for s in sources):

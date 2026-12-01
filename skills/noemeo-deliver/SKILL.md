@@ -129,10 +129,10 @@ the PR's base, plus untracked files).
    documents count. If no roots anywhere apply, say so and skip the rest.
 2. **Find the candidates from both sides.**
    - *From the old paths:* search the decisions' `paths` and `commands`
-     for what moved or went away. Don't rely on the tools for this.
-     `resolve --diff` lists a moved file only under its new path. `lint`
-     warns only when every glob of a decision is dead, and checks neither
-     `repo: "*"` nor a `repo` that names another checkout.
+     for what moved or went away. `lint` warns about a glob that now
+     matches nothing in the repo it is for, if that is checked out beside
+     this one, but not about one that still matches something else.
+     `resolve --diff` lists a moved file only under its new path.
    - *From the content, always:* for each tree that moved or was added,
      say what it now holds (a contract, request handlers, model settings,
      deployed code, a client). Then read every summary in the index
