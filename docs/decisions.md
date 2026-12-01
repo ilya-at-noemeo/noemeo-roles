@@ -225,7 +225,9 @@ against the resolved decisions).
 People edit decisions by hand, like any file in Git. What keeps that
 safe is lint in the repo's checks and review, not a ban. An agent
 doesn't change an accepted decision directly; it proposes an amendment
-or a superseding decision.
+or a superseding decision. The one exception: with the owner's approval,
+it may update `paths`, `repo` and `commands` so that the rule reaches the
+files its text already governs (the `noemeo-decisions` skill).
 
 ## Example: record
 
