@@ -181,10 +181,16 @@ python3 hooks/decisions.py [--project DIR] <command>
 in `depends_on`, `supersedes` or `amends`, and a current decision that
 depends on a superseded or retired one, and a current decision that
 supersedes one that is still current. It warns about a record without
-front matter, an empty summary or delivered text, `paths` that match no
-tracked file, and an amended original whose amendment is no longer
-current. It also checks the instruction files (see below). Run it in
-the repo's checks.
+front matter, an empty summary or delivered text, a glob in `paths` that
+matches no tracked file, and an amended original whose amendment is no
+longer current. A glob is checked in the repo it is for, a sibling
+checkout included; with `repo: "*"`, in the decision's own repo and every
+sibling checkout. Where that repo isn't checked out or can't be read, or
+`"*"` has no sibling to look in, it isn't checked. It looks at the branch
+each checkout is on, and not inside submodules. A glob for code still to
+come warns until the code exists. The PR gate doesn't run this check.
+Lint also checks the instruction files (see below). Run it in the repo's
+checks.
 
 ## CLAUDE.md and AGENTS.md
 

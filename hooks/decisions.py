@@ -389,23 +389,74 @@ def render_index(corpus: Corpus, budget: int = 6000) -> str:
 _NUMBERED_RECORD = re.compile(r"\d{4}-.*\.md")
 
 
+# Seconds for one Git call on a checkout; a hung one counts as unreadable.
+_GIT_TIMEOUT = 10
+
+
 def _tracked_files(directory: Path, cache: dict) -> tuple[str, set[str]] | None:
     """(top level, repo-relative files tracked or not ignored) for the repo
     holding `directory`; None when Git can't say."""
     try:
         top = subprocess.run(
             ["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, timeout=_GIT_TIMEOUT,
         ).stdout.strip()
         if top not in cache:
             names = subprocess.run(
                 ["git", "-C", top, "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-                capture_output=True, text=True, check=True,
+                capture_output=True, text=True, check=True, timeout=_GIT_TIMEOUT,
             ).stdout.split("\0")
             cache[top] = {n for n in names if n}
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, subprocess.SubprocessError):
         return None
     return top, cache[top]
+
+
+def _siblings(main: Path) -> list[Path]:
+    """The other main checkouts in the folder that holds `main`."""
+    try:
+        return sorted(p for p in main.parent.iterdir() if p != main and (p / ".git").is_dir())
+    except OSError:
+        return []
+
+
+def _dead_globs(d: Decision, project: Path, cache: dict) -> list[str]:
+    """The `paths` of `d` that match no tracked file in a repo they are for:
+    its own, the one `repo` names, or, for `*`, its own and every sibling
+    checkout. Empty when that can't be known: outside Git, the named repo
+    isn't checked out, `*` with no sibling checkout to look in, or a repo
+    that might hold the match can't be read."""
+    own = _repo_of(d.source.resolve())
+    if own is None:
+        return []
+    main = _identity(own)
+    here = _repo_of(project.resolve())
+    # The checkouts being worked in stand for their repo: in a linked
+    # worktree its files count, not the main checkout's.
+    checkouts = {main: own}
+    if here is not None:
+        checkouts.setdefault(_identity(here), here)
+    if not d.repo:
+        mains = [main]
+    elif d.repo == "*":
+        siblings = _siblings(main)
+        if not siblings:
+            return []
+        mains = [main, *siblings]
+    else:
+        # By exact name, as in_scope_path compares it.
+        mains = [m for m in (main, *_siblings(main)) if m.name == d.repo]
+    dead = list(d.paths)
+    unread = False
+    for m in mains:
+        if not dead:
+            break
+        tracked = _tracked_files(checkouts.get(m, m), cache)
+        if tracked is None:
+            unread = True
+            continue
+        dead = [p for p in dead if not any(glob_match(p, f) for f in tracked[1])]
+    return [] if unread or not mains else dead
 
 
 def lint_corpus(corpus: Corpus, project: Path) -> tuple[list[str], list[str]]:
@@ -415,9 +466,11 @@ def lint_corpus(corpus: Corpus, project: Path) -> tuple[list[str], list[str]]:
 
 
 def lint_corpus_located(
-    corpus: Corpus, project: Path
+    corpus: Corpus, project: Path, check_paths: bool = True
 ) -> tuple[list[tuple[str, list[Path]]], list[str]]:
-    """Like lint_corpus, each error paired with the files it is about."""
+    """Like lint_corpus, each error paired with the files it is about.
+    `check_paths=False` skips the warnings about `paths`, which list the
+    files of every sibling checkout: too slow for a hook with a timeout."""
     project = Path(project)
     errors: list[tuple[str, list[Path]]] = []
     warnings: list[str] = []
@@ -476,15 +529,13 @@ def lint_corpus_located(
             warnings.append(f"{where(d)}: {d.id} has an empty summary")
         if not d.text.strip():
             warnings.append(f"{where(d)}: {d.id} has no delivered text")
-        if d.paths and d.repo != "*":
-            tracked = _tracked_files(d.source.parent, cache)
-            if tracked is None:
-                continue
-            top, files = tracked
-            if d.repo and Path(top).name != d.repo:
-                continue  # names another checkout; can't be checked from here
-            if not any(glob_match(p, f) for p in d.paths for f in files):
+        if check_paths and d.paths and d.status not in ("superseded", "retired", "rejected"):
+            dead = _dead_globs(d, project, cache)
+            if dead and len(dead) == len(d.paths):
                 warnings.append(f"{where(d)}: {d.id} paths match no tracked file")
+            else:
+                for p in dead:
+                    warnings.append(f"{where(d)}: {d.id} path {p!r} matches no tracked file")
     if corpus.roots_configured:
         _lint_instruction_files(corpus, project, by_id, errors, warnings)
     return errors, warnings

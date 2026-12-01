@@ -8,6 +8,8 @@ never shrink; SKIPS holds the everyday mentions the gate exists to let pass.
 """
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -239,6 +241,48 @@ class DecisionLint(unittest.TestCase):
         decision(self.repo, "docs/decisions/nosum.md", "acme-nosum", summary='""')
         self.ready()
         self.assertEqual(self.run_gate().stdout, "")
+
+    def test_dead_glob_warnings_do_not_deny(self):
+        self.config({"decision_roots": ["docs/decisions"]})
+        decision(self.repo, "docs/decisions/one.md", "acme-one", paths="[\"f\", \"ghost/**\"]")
+        decision(self.repo, "docs/decisions/all.md", "acme-all", paths="[\"ghost/**\"]")
+        for name, repo in (("star", '"*"'), ("named", "widgets")):  # `repo` is decision()'s own name
+            decision(self.repo, f"docs/decisions/{name}.md", f"acme-{name}", paths='["ghost/**"]')
+            path = self.repo / f"docs/decisions/{name}.md"
+            path.write_text(path.read_text().replace("paths:", f"repo: {repo}\npaths:", 1))
+        sibling = self.repo.parent / "widgets"
+        sibling.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=sibling, check=True, capture_output=True)
+        self.ready()
+        self.assertEqual(self.run_gate().stdout, "")
+
+    def test_the_gate_does_not_list_sibling_checkouts(self):
+        """A hook that times out fails open, so the gate skips the path check,
+        which runs `git ls-files` in every sibling checkout."""
+        self.config({"decision_roots": ["docs/decisions"]})
+        decision(self.repo, "docs/decisions/star.md", "acme-star", paths='["ghost/**"]')
+        path = self.repo / "docs/decisions/star.md"
+        path.write_text(path.read_text().replace("paths:", 'repo: "*"\npaths:', 1))
+        sibling = self.repo.parent / "widgets"
+        sibling.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=sibling, check=True, capture_output=True)
+        self.ready()
+        shim_dir = self.repo.parent / "shim"
+        shim_dir.mkdir()
+        log = self.repo.parent / "git.log"
+        shim = shim_dir / "git"
+        shim.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexec "{shutil.which("git")}" "$@"\n')
+        shim.chmod(0o755)
+        event = {"tool_name": "Bash", "cwd": str(self.repo),
+                 "tool_input": {"command": f"{G} --base main"}}
+        env = dict(os.environ, PATH=f"{shim_dir}{os.pathsep}{os.environ['PATH']}")
+        done = subprocess.run([sys.executable, str(HOOKS / "review_gate.py")], input=json.dumps(event),
+                              capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout, "")
+        calls = log.read_text() if log.exists() else ""
+        self.assertTrue(calls, "the shim saw no Git calls, so it proves nothing")
+        self.assertNotIn("widgets", calls)  # the sibling's folder name, however the path is spelled
 
     def test_no_decision_roots_means_no_lint(self):
         decision(self.repo, "docs/decisions/a.md", "acme-dup")

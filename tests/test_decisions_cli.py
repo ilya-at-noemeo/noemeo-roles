@@ -10,11 +10,13 @@ hook runs it. No network.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HOOKS = Path(__file__).resolve().parent.parent / "hooks"
 CLI = HOOKS / "decisions.py"
@@ -663,3 +665,377 @@ class ResolveCli(CliCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeadGlobs(unittest.TestCase):
+    """Lint warns about each `paths` glob that matches no file in a repo it
+    is for: the decision's own, the one `repo` names, or for `*` its own and
+    every sibling checkout. Warnings only; silent where it can't be known.
+
+    Each test owns a temp parent folder that holds the repos as siblings
+    (`acme`, `widgets`, ...), so the real sibling checkouts are never read.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.parent = Path(tmp.name).resolve() / "checkouts"
+        self.parent.mkdir()
+        self.elsewhere = Path(tmp.name).resolve() / "elsewhere"  # for worktrees
+        self.elsewhere.mkdir()
+
+    def repo(self, name, files=None, decisions=None, roots=("docs/decisions",)):
+        """A committed repo under the parent; `decisions` maps id -> record text."""
+        path = self.parent / name
+        path.mkdir()
+        git(path, "init", "-q", "-b", "main")
+        (path / ".claude").mkdir()
+        (path / ".claude" / "noemeo-guard.json").write_text(
+            json.dumps({"decision_roots": list(roots)})
+        )
+        (path / "README.md").write_text(f"{name}\n")
+        for rel, text in (files or {}).items():
+            self.put(path, rel, text)
+        for id, text in (decisions or {}).items():
+            self.put(path, f"docs/decisions/{id}.md", text)
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "-m", "base")
+        return path
+
+    @staticmethod
+    def put(repo, rel, text="x\n"):
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def warnings(self, project):
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project))
+        proc = subprocess.run(
+            [sys.executable, str(CLI), "lint"],
+            capture_output=True, text=True, env=env, cwd=str(project),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual([l for l in proc.stdout.splitlines() if l.startswith("error:")], [])
+        return [l for l in proc.stdout.splitlines() if l.startswith("warning:")]
+
+    def dead(self, project, id="acme-d"):
+        """Warnings about dead globs of decision `id`."""
+        return [w for w in self.warnings(project) if id in w and "no tracked file" in w]
+
+    def one_decision(self, name="acme", files=None, **fields):
+        return self.repo(name, files, {"acme-d": record("acme-d", **fields)})
+
+    # 1 -- which globs are named
+
+    def test_one_dead_glob_among_live_ones_is_named_alone(self):
+        acme = self.one_decision(
+            files={"src/a.py": "x\n", "lib/b.py": "x\n"},
+            paths=["src/*.py", "ghost/*.md", "lib/*.py"],
+        )
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("ghost/*.md", found[0])
+        self.assertNotIn("paths match no tracked file", found[0])
+        self.assertNotIn("src/*.py", found[0])
+        self.assertNotIn("lib/*.py", found[0])
+
+    def test_all_globs_dead_gives_the_one_existing_message_and_no_per_glob_ones(self):
+        acme = self.one_decision(paths=["ghost/*.md", "phantom/*.md"])
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("acme-d paths match no tracked file", found[0])
+        self.assertNotIn("ghost", found[0])
+
+    def test_a_single_dead_glob_is_the_all_dead_message(self):
+        acme = self.one_decision(paths=["ghost/*.md"])
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("paths match no tracked file", found[0])
+
+    # 2 -- no `repo`
+
+    def test_without_repo_only_the_own_repo_counts(self):
+        acme = self.one_decision(paths=["src/*.py"])
+        self.repo("widgets", {"src/w.py": "x\n"})
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, "a match in a sibling must not help")
+
+    def test_without_repo_a_match_in_the_own_repo_is_live(self):
+        acme = self.one_decision(files={"src/a.py": "x\n"}, paths=["src/*.py"])
+        self.repo("widgets")
+        self.assertEqual(self.dead(acme), [])
+
+    # 3 -- `repo: X`
+
+    def test_repo_names_the_sibling_that_is_checked(self):
+        acme = self.one_decision(repo="widgets", paths=["src/*.py"])
+        self.repo("widgets", {"src/w.py": "x\n"})
+        self.assertEqual(self.dead(acme), [])
+
+    def test_repo_names_a_sibling_where_the_glob_is_dead(self):
+        acme = self.one_decision(
+            files={"src/a.py": "x\n"}, repo="widgets", paths=["src/*.py"]
+        )
+        self.repo("widgets")  # src/a.py exists only in acme
+        self.assertEqual(len(self.dead(acme)), 1)
+
+    def test_repo_not_checked_out_is_silent(self):
+        acme = self.one_decision(repo="widgets", paths=["src/*.py"])
+        self.repo("gadgets", {"src/g.py": "x\n"})
+        self.assertEqual(self.dead(acme), [])
+        (self.parent / "widgets").mkdir()  # a folder, not a checkout
+        self.assertEqual(self.dead(acme), [])
+
+    def test_repo_not_checked_out_is_silent_even_inside_an_enclosing_repo(self):
+        acme = self.one_decision(repo="widgets", paths=["src/*.py"])
+        git(self.parent, "init", "-q")  # the folder holding the checkouts is itself a repo
+        (self.parent / "widgets").mkdir()
+        self.assertEqual(self.dead(acme), [])
+
+    def test_a_file_in_another_repo_does_not_count_for_repo(self):
+        acme = self.one_decision(repo="widgets", paths=["src/*.py", "lib/*.py"])
+        self.repo("widgets", {"lib/w.py": "x\n"})
+        self.repo("gadgets", {"src/g.py": "x\n"})
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/*.py", found[0])
+
+    def test_repo_may_name_the_decisions_own_repo(self):
+        acme = self.one_decision(
+            files={"src/a.py": "x\n"}, repo="acme", paths=["src/*.py", "ghost/*"]
+        )
+        self.repo("widgets", {"ghost/w": "x\n"})
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("ghost/*", found[0])
+
+    # 4 -- `repo: "*"`
+
+    def test_star_is_live_when_the_own_repo_matches(self):
+        acme = self.one_decision(files={"src/a.py": "x\n"}, repo="*", paths=["src/*.py"])
+        self.repo("widgets")
+        self.assertEqual(self.dead(acme), [])
+
+    def test_star_is_live_when_a_sibling_matches(self):
+        acme = self.one_decision(repo="*", paths=["src/*.py"])
+        self.repo("widgets", {"src/w.py": "x\n"})
+        self.assertEqual(self.dead(acme), [])
+
+    def test_star_warns_when_neither_own_nor_siblings_match(self):
+        acme = self.one_decision(repo="*", paths=["src/*.py", "lib/*.py"])
+        self.repo("widgets", {"lib/w.py": "x\n"})
+        self.repo("gadgets", {"docs/g.md": "x\n"})
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/*.py", found[0])
+
+    def test_star_with_no_sibling_checkout_is_silent(self):
+        acme = self.one_decision(repo="*", paths=["ghost/*"])
+        (self.parent / "notes").mkdir()  # not a checkout
+        (self.parent / "stray.txt").write_text("x\n")
+        self.assertEqual(self.dead(acme), [])
+
+    # 5 -- status
+
+    def test_decisions_that_no_longer_apply_are_not_checked(self):
+        for status in ("superseded", "retired", "rejected"):
+            with self.subTest(status):
+                acme = self.one_decision(f"acme-{status}", status=status, paths=["ghost/*"])
+                self.assertEqual(self.dead(acme), [])
+
+    def test_live_and_pending_decisions_are_checked(self):
+        for status in ("proposed", "open", "temporary", "accepted"):
+            with self.subTest(status):
+                acme = self.one_decision(f"acme-{status}", status=status, paths=["ghost/*"])
+                self.assertEqual(len(self.dead(acme)), 1)
+
+    # 6 -- linked worktrees
+
+    def worktree(self, main, name):
+        path = self.elsewhere / name
+        git(main, "worktree", "add", "-q", "-b", name, str(path))
+        return path
+
+    def test_a_decision_in_a_worktree_is_checked_against_the_worktrees_files(self):
+        acme = self.one_decision(
+            files={"src/old.py": "x\n"}, paths=["src/old.py", "src/new.py"]
+        )
+        wt = self.worktree(acme, "wt")
+        git(wt, "mv", "src/old.py", "src/new.py")
+        found = self.dead(wt)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/old.py", found[0])  # removed only in the worktree
+        self.assertNotIn("src/new.py", found[0])  # present only in the worktree
+        main_found = self.dead(acme)  # the main checkout still has the old layout
+        self.assertEqual(len(main_found), 1, main_found)
+        self.assertIn("src/new.py", main_found[0])
+
+    def test_a_worktree_of_the_named_sibling_stands_for_that_sibling(self):
+        acme = self.one_decision(repo="widgets", paths=["src/old.py", "src/new.py"])
+        widgets = self.repo("widgets", {"src/old.py": "x\n"})
+        wt = self.worktree(widgets, "wt")
+        git(wt, "mv", "src/old.py", "src/new.py")
+        # the project linted is the worktree; acme's records are read beside it
+        self.put(wt, ".claude/noemeo-guard.json",
+                 json.dumps({"decision_roots": ["docs/decisions", "../acme/docs/decisions"]}))
+        found = self.dead(wt)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/old.py", found[0])
+
+    def test_a_worktree_of_a_sibling_stands_for_it_under_star(self):
+        acme = self.one_decision(repo="*", paths=["src/old.py", "src/new.py"])
+        widgets = self.repo("widgets", {"src/old.py": "x\n"})
+        wt = self.worktree(widgets, "wt")
+        git(wt, "mv", "src/old.py", "src/new.py")
+        self.put(wt, ".claude/noemeo-guard.json",
+                 json.dumps({"decision_roots": ["docs/decisions", "../acme/docs/decisions"]}))
+        found = self.dead(wt)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("src/old.py", found[0])
+
+    # 7 -- untracked and ignored files
+
+    def test_untracked_files_count_and_ignored_ones_do_not(self):
+        acme = self.one_decision(
+            files={".gitignore": "build/\n"}, paths=["src/new.py", "build/out.js"]
+        )
+        self.put(acme, "src/new.py")  # untracked, not ignored
+        self.put(acme, "build/out.js")  # ignored
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("build/out.js", found[0])
+
+    def test_untracked_and_ignored_files_in_a_sibling(self):
+        acme = self.one_decision(repo="widgets", paths=["src/new.py", "build/out.js"])
+        widgets = self.repo("widgets", {".gitignore": "build/\n"})
+        self.put(widgets, "src/new.py")
+        self.put(widgets, "build/out.js")
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("build/out.js", found[0])
+
+    # 8 -- folders that are not (readable) repositories
+
+    def test_siblings_that_are_not_repos_are_skipped(self):
+        acme = self.one_decision(repo="*", paths=["src/*.py", "ghost/*"])
+        (self.parent / "notes").mkdir()
+        (self.parent / "stray.txt").write_text("x\n")
+        self.repo("widgets", {"src/w.py": "x\n"})
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("ghost/*", found[0])
+
+    def broken(self, name):
+        path = self.parent / name
+        (path / ".git").mkdir(parents=True)  # a .git folder Git can't read
+        return path
+
+    def test_star_with_an_unreadable_sibling_and_no_match_elsewhere_is_silent(self):
+        # the match might be in the repo that could not be read
+        acme = self.one_decision(repo="*", paths=["src/*.py", "ghost/*"])
+        self.broken("widgets")
+        self.assertEqual(self.dead(acme), [])
+        self.assertEqual(self.warnings(acme), [])
+
+    def test_star_with_an_unreadable_sibling_and_a_match_elsewhere_is_silent(self):
+        acme = self.one_decision(files={"src/a.py": "x\n"}, repo="*", paths=["src/*.py"])
+        self.broken("widgets")
+        self.assertEqual(self.warnings(acme), [])
+
+    def test_star_with_an_unreadable_own_repo_and_no_match_elsewhere_is_silent(self):
+        acme = self.one_decision(repo="*", paths=["src/*.py"])
+        self.repo("widgets")
+        shutil.rmtree(acme / ".git")
+        (acme / ".git").mkdir()
+        self.assertEqual(self.warnings(acme), [])
+
+    def test_star_with_an_unreadable_own_repo_and_a_match_elsewhere_is_silent(self):
+        acme = self.one_decision(repo="*", paths=["src/*.py"])
+        self.repo("widgets", {"src/w.py": "x\n"})
+        shutil.rmtree(acme / ".git")
+        (acme / ".git").mkdir()
+        self.assertEqual(self.warnings(acme), [])
+
+    def test_a_broken_sibling_does_not_stop_a_named_healthy_sibling_being_checked(self):
+        acme = self.one_decision(repo="widgets", paths=["src/*.py", "ghost/*"])
+        self.broken("aaa-broken")
+        self.repo("widgets", {"src/w.py": "x\n"})
+        self.broken("zzz-broken")
+        found = self.dead(acme)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("ghost/*", found[0])  # the live glob is seen, the dead one named
+
+    def test_a_broken_sibling_is_not_a_reason_to_skip_a_decision_that_is_not_for_it(self):
+        acme = self.one_decision(paths=["ghost/*"])  # no `repo`: only its own repo
+        self.broken("widgets")
+        self.assertEqual(len(self.dead(acme)), 1)
+
+    def test_a_named_sibling_that_is_broken_is_silent(self):
+        acme = self.one_decision(repo="widgets", paths=["src/*.py"])
+        self.broken("widgets")
+        self.assertEqual(self.dead(acme), [])
+
+    def test_a_broken_own_repo_does_not_crash_or_warn(self):
+        acme = self.one_decision(paths=["ghost/*"])
+        shutil.rmtree(acme / ".git")
+        (acme / ".git").mkdir()
+        self.assertEqual(self.dead(acme), [])
+
+    def test_an_unreadable_git_folder_does_not_crash(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads anything")
+        acme = self.one_decision(repo="*", paths=["src/*.py"])
+        widgets = self.repo("widgets", {"src/w.py": "x\n"})
+        os.chmod(widgets / ".git", 0)
+        self.addCleanup(os.chmod, widgets / ".git", 0o755)
+        self.assertEqual(self.warnings(acme), [])  # exit 0, no crash, no false "dead"
+
+    def test_an_unreadable_checkout_folder_does_not_crash(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads anything")
+        acme = self.one_decision(repo="*", paths=["src/*.py"])
+        widgets = self.repo("widgets", {"src/w.py": "x\n"})
+        os.chmod(widgets, 0)
+        self.addCleanup(os.chmod, widgets, 0o755)
+        self.assertEqual(self.warnings(acme), [])
+
+    def test_repo_is_matched_by_exact_name_among_siblings(self):
+        # as in_scope_path matches it: no path, no other spelling
+        self.repo("widgets")
+        git_dir = self.elsewhere / "outside"
+        git_dir.mkdir()
+        git(git_dir, "init", "-q")
+        for n, name in enumerate(("../elsewhere/outside", "Widgets", "./widgets")):
+            with self.subTest(repo=name):
+                acme = self.one_decision(f"acme{n}", repo=f'"{name}"', paths=["ghost/*"])
+                self.assertEqual(self.dead(acme), [])
+        acme = self.one_decision(repo="widgets", paths=["ghost/*"])
+        self.assertEqual(len(self.dead(acme)), 1)
+
+    def test_a_git_call_that_times_out_counts_as_unreadable(self):
+        acme = self.one_decision(paths=["ghost/*"])
+        found = load(acme).decisions[0]
+        self.assertEqual(decisions._dead_globs(found, acme, {}), ["ghost/*"])
+        hung = subprocess.TimeoutExpired("git", 1)
+        with mock.patch.object(decisions.subprocess, "run", side_effect=hung) as run:
+            self.assertEqual(decisions._dead_globs(found, acme, {}), [])
+        self.assertIsNotNone(run.call_args.kwargs.get("timeout"))
+
+    # check_paths
+
+    def test_check_paths_false_skips_path_warnings_but_keeps_errors(self):
+        acme = self.one_decision(repo="*", paths=["ghost/*"])
+        self.put(acme, "docs/decisions/dup.md", record("acme-d"))  # duplicate id: an error
+        self.repo("widgets")
+        corpus = load(acme)
+        errors, warnings = decisions.lint_corpus_located(corpus, acme)
+        fast_errors, fast_warnings = decisions.lint_corpus_located(corpus, acme, check_paths=False)
+        self.assertTrue(errors)
+        self.assertTrue(any("no tracked file" in w for w in warnings), warnings)
+        self.assertEqual(fast_errors, errors)
+        self.assertFalse(any("no tracked file" in w for w in fast_warnings), fast_warnings)
+
+    def test_the_cli_lint_still_checks_paths(self):
+        acme = self.one_decision(paths=["ghost/*"])
+        self.assertEqual(len(self.dead(acme)), 1)
