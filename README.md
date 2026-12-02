@@ -93,6 +93,9 @@ installed and active; Codex also requires the user to trust their
 definitions before they run. The Codex setup guide documents the
 remaining tool-specific differences and activation checks.
 
+To see in a local MLflow which skills, subagents and tools a Claude Code
+session used, see [docs/tracing.md](docs/tracing.md) (optional).
+
 ## Contract, execution and machinery
 
 | Layer | Owns | Examples |
