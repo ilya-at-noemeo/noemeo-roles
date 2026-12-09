@@ -117,7 +117,12 @@ changes.
      ignored, adds the exclude entry and unstages the file. If an
      earlier commit on the branch already contains it, the skill
      removes it from the branch's commits before the PR, since an
-     exclude entry doesn't take a file out of a commit.
+     exclude entry doesn't take a file out of a commit. If that commit
+     was already pushed, the cleaned history has new commit IDs and
+     a normal push can't update the remote branch, while force pushes
+     stay blocked by the guard hook: the skill pushes the cleaned
+     history to a new branch and opens the PR from it, or asks the
+     developer to update the remote branch themselves.
 5. **End.** The worktree is removed after merge, and the brief with it.
 
 ## Briefs and `CLAUDE.md`
