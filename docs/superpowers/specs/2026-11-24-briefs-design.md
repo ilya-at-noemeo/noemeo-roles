@@ -100,17 +100,32 @@ changes.
    - **Record it in the PR description (owner).** The brief's final
      text goes into the PR description, folded, so the reviewer sees
      what the agent worked against and the record survives the
-     worktree. GitHub caps a PR description at 65,536 characters; a
-     longer brief goes in as far as it fits, and the rest follows in
-     PR comments, in order.
+     worktree. GitHub caps a PR description at 65,536 characters,
+     counted over the whole body: the brief gets only the space the
+     PR's other sections and the folding markup leave, and whatever
+     doesn't fit follows in PR comments, in order.
    - **Never committed (owner).** The creating skill adds
-     `CLAUDE.local.md` to the repo's `.git/info/exclude`, which ignores
-     it in every worktree of that clone without changing a tracked
-     file. That file belongs to one clone on one machine, so a brief
-     written by hand or in another clone isn't covered: before the PR,
-     the `noemeo-deliver` skill runs `git check-ignore -q CLAUDE.local.md` and, if
-     the file isn't ignored, adds the exclude entry and makes sure the
-     file isn't staged.
+     `CLAUDE.local.md` to the clone's shared exclude file, found with
+     `git rev-parse --git-path info/exclude` (in a linked worktree
+     `.git` is a file, so the literal `.git/info/exclude` path doesn't
+     exist), which ignores it in every worktree of that
+     clone without changing a tracked file. That file belongs to one
+     clone on one machine, so a brief written by hand or in another
+     clone isn't covered: before review and before anything is staged
+     or committed, the `noemeo-deliver` skill runs
+     `git check-ignore -q CLAUDE.local.md` and, if the file isn't
+     ignored, adds the exclude entry and unstages the file. If an
+     earlier commit on the branch already contains it, the skill
+     removes it from the branch's commits before the PR, since an
+     exclude entry doesn't take a file out of a commit. If that commit
+     was already pushed, the cleaned history has new commit IDs and
+     a normal push can't update the remote branch, while force pushes
+     stay blocked by the guard hook: the skill pushes the cleaned
+     history to a new branch and opens the PR from it, or asks the
+     developer to update the remote branch themselves. The old remote
+     branch still holds the brief until the developer deletes it, and
+     a PR already open from it is closed in favour of the new one, as
+     for any PR that must be replaced.
 5. **End.** The worktree is removed after merge, and the brief with it.
 
 ## Briefs and `CLAUDE.md`
