@@ -122,7 +122,10 @@ changes.
      a normal push can't update the remote branch, while force pushes
      stay blocked by the guard hook: the skill pushes the cleaned
      history to a new branch and opens the PR from it, or asks the
-     developer to update the remote branch themselves.
+     developer to update the remote branch themselves. The old remote
+     branch still holds the brief until the developer deletes it, and
+     a PR already open from it is closed in favour of the new one, as
+     for any PR that must be replaced.
 5. **End.** The worktree is removed after merge, and the brief with it.
 
 ## Briefs and `CLAUDE.md`
