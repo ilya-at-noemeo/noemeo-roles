@@ -1,6 +1,6 @@
 ---
 name: noemeo-security-review
-description: Security review of application code in Noemeo repos -- local scanners (ruff's bandit rules, Semgrep, osv-scanner/pip-audit, gitleaks, zizmor, trivy) triaged by hand, then a threat checklist for data custody, local servers, untrusted input reaching dangerous calls, LLM prompt injection, secrets, cloud endpoints and webhooks, supply chain and app distribution. Use when asked for a security review or audit of a change or a whole repo, when a change touches a server route, auth, credentials, subprocess/file/SQL handling, dependencies, GitHub workflows or anything that sends data off the machine, or before a release. IAM and deploy access go to noemeo-iam-review.
+description: Security review of application code in Noemeo repos -- local scanners (ruff's bandit rules, Semgrep, osv-scanner/pip-audit, gitleaks, zizmor, trivy) triaged by hand, then a threat checklist for data custody, local servers, untrusted input reaching dangerous calls, LLM prompt injection, secrets, cloud endpoints and webhooks, supply chain and app distribution; optionally, on request with an approved budget, a dynamic stage where Strix attacks a running dev or local target. Use when asked for a security review or audit of a change or a whole repo, when a change touches a server route, auth, credentials, subprocess/file/SQL handling, dependencies, GitHub workflows or anything that sends data off the machine, or before a release. IAM and deploy access go to noemeo-iam-review.
 ---
 
 # Noemeo security review
@@ -26,6 +26,11 @@ rules.
   repo. Map its entry points first -- servers and routes, CLIs, plugin
   commands, Lambda handlers, webhooks, workflows -- and what each
   accepts from outside.
+- **Dynamic** (only when the request asks for a Strix run and approves
+  its budget; never in a change review): system or change mode, plus
+  attacks on a running target. Do steps 2-5, then follow
+  [`references/dynamic-strix.md`](references/dynamic-strix.md); its
+  findings go in step 6's table.
 
 ## Step 2: Load the rules
 
@@ -68,7 +73,9 @@ registry rules (always with `--metrics off`; never `--config auto`,
 `semgrep login` or `semgrep ci`), trivy downloads its check bundle,
 and osv-scanner sends package names and versions to OSV and Google's
 deps.dev. Never source code, scan results or an upload to a scanner's
-service.
+service. Strix is not one of these lookups: it needs the request's
+explicit approval and a budget
+([`references/dynamic-strix.md`](references/dynamic-strix.md)).
 
 Secrets: always `--redact`, and never scan `.env` or other files the
 guard config lists. Report where a secret is, never its value.
