@@ -36,9 +36,14 @@ proof of safety.
   wallet.
 - **Model:** a direct provider API key the owner made for Strix
   alone, in its own provider workspace with its own spend limit. Never
-  reuse a product's key or a cloud deployment's credentials. The key
-  lives only in the environment of the shell that runs the scan:
-  never in a file in a repo, a command line you write, or the report.
+  reuse a product's key or a cloud deployment's credentials. The owner
+  exports the key in the shell that runs the scan; never put it in a
+  file in a repo, a command line you write, or the report. Strix
+  copies it into its config file on every run (by default
+  `~/.strix/cli-config.json`, mode 0600), so the command below points
+  `--config` at a file in a private temp directory that is deleted
+  when the run ends. Before the first run, the owner confirms the
+  default file holds no key from an earlier run, or deletes it.
   Telemetry off (`STRIX_TELEMETRY=0`): it reports finding counts by
   severity and weakness, the scan mode and the model.
 - **Who runs it:** the owner, in their own shell. You write the exact
@@ -47,6 +52,9 @@ proof of safety.
   on a target is `-m quick` with $3 at most; report its cost from
   `run.json` and ask before a `-m standard` run ($10 default).
   `-m deep`, a higher budget or any rerun needs its own approval.
+  Strix checks the budget after each model call, so a run can end a
+  little above it; the provider workspace's spend limit is the hard
+  ceiling. Keep that limit low (the owner sets it, $20 or less).
 - **Targets:** only systems the owner controls:
   - A local instance started for the scan, on a port the OS chooses,
     with a temp data directory, fixture inputs and test-mode or dummy
@@ -55,13 +63,21 @@ proof of safety.
     the owner is using, real user data or the owner's own files: the
     model sees whatever the target serves. The repo's `CLAUDE.md`
     names its real data and the instances already running.
-  - A dev deployment. Never prod.
-  - Code, as a fresh export of the commit under test
-    (`git archive <commit> | tar -x -C <empty dir>`). Strix mounts the
-    target writable and sends its files to the model, so never the
-    main checkout, uncommitted work or a worktree made by
-    `noemeo-worktree` (it copies `.env` files in). Before the run,
-    confirm the folder holds no `.env*` or other secret files.
+  - A dev deployment, never prod, and only after the owner confirms
+    it holds no copied user data and its credentials reach nothing
+    shared with prod. Its data reaches the model like a local
+    target's; if either is unknown, don't scan it.
+  - Code, as a fresh copy of the commit under test, holding only
+    tracked files. For a full scan, `git archive <commit> | tar -x -C
+    <empty dir>`. A diff scan needs Git history (Strix skips a folder
+    that isn't a repository), so use `git clone --no-local <repo>
+    <empty dir>`, then `git -C <dir> checkout --detach <commit>`; the
+    history goes to the model too, so step 3's gitleaks history scan
+    must be clean first. Strix mounts the target writable and sends
+    its files to the model, so never the main checkout, uncommitted
+    work or a worktree made by `noemeo-worktree` (it copies `.env`
+    files in). Before the run, confirm the folder holds no `.env*` or
+    other secret files.
 - **Out of scope**, said in `--instruction`: third-party services the
   target calls (model providers, payment processors, identity
   providers), denial of service, load or flood tests, and endpoints
@@ -82,19 +98,32 @@ must be running (`docker info`). The owner has already exported
 every repo:
 
 ```bash
-STRIX_LLM=anthropic/<model> STRIX_TELEMETRY=0 \
-  strix -n -m quick --max-budget 3 \
-  -t <exported code folder, dev URL or local URL> \
-  --scope-mode full \
-  --instruction-file <scope file>
+(
+  d=$(mktemp -d)  # private (0700); removed however the run ends
+  trap 'rm -rf "$d"' EXIT INT TERM
+  printf '{"env":{}}\n' > "$d/strix-config.json"
+  STRIX_LLM=anthropic/<model> STRIX_TELEMETRY=0 \
+    strix -n -m quick --max-budget 3 \
+    --config "$d/strix-config.json" \
+    -t <code copy> \
+    -t <dev URL or local URL> \
+    --scope-mode full \
+    --instruction-file <scope file>
+)
 ```
 
-That is a release scan. After a change, replace `--scope-mode full`
-with `--scope-mode diff --diff-base <base>`.
+Strix refuses a `--config` file that doesn't exist or isn't a JSON
+object with an `env` object, hence the `printf`.
 
-The scope file names the targets, credentials of a test account if
-any, and what is out of scope. Write it in the session's scratchpad,
-never in a repo: it is the only file this stage writes.
+Each target gets its own `-t`; drop the line a run doesn't cover.
+That is a release scan. After a change, use the cloned copy and
+replace `--scope-mode full` with
+`--scope-mode diff --diff-base <base>`.
+
+The scope file gives credentials of a test account if any, the focus
+and what is out of scope; it cannot add a target. Write it in the
+session's scratchpad, never in a repo: it is the only file this stage
+writes.
 
 ## Reading the results
 
