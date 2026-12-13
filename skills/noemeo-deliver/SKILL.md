@@ -283,6 +283,18 @@ every branch.
     Ready or Ready-with-nits verdict on the tree as it now stands
     (step 5's confirming round), and tell the user it is ready. The
     gate doesn't check `gh pr ready`, so this rule is the only guard.
+- Review comments on an open PR, from a review bot or a person:
+  - Address each one: fix it, or say why not. A fix is an edit after
+    the last verdict, so the draft and confirming-round rules above
+    apply.
+  - Reply on its thread with what changed (the commit SHA and
+    `path:line`), or with the evidence that it isn't a problem.
+  - Never resolve a thread you didn't start. Whoever raised it
+    resolves it once they agree; an independent PR reviewer does
+    that itself on its next review, after checking the fix.
+    Resolving it yourself is approving your own work.
+  - If a reviewer keeps a thread open after your reply, don't argue
+    in a loop: tell the user, who decides.
 
 **Exit:** PR links in hand. Report them with what's left for the user:
 merging, deploying, and decisions the change surfaced. Never merge or
