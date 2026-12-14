@@ -81,6 +81,11 @@ a boundary, ask "who is on the other side, and has their code been run
 against this?" -- the other side may live in another repo, or be a
 release already installed on users' machines.
 
+A guarantee is shown on the path that delivers it, failure paths
+included, not inferred from code that follows the design: author and
+reviewer read the same design, so its gaps are blind spots for both. A
+rule that allows or refuses is checked in both directions.
+
 Report findings precisely: what fails, under what condition, and why it
 matters -- not vague concern. A finding that survives scrutiny is more
 valuable than a long list of speculative ones.
