@@ -59,6 +59,8 @@ commit, reset, push).
   check downloads, package names and versions sent to vulnerability
   databases) unless the request forbids network use. Never source
   code, scan results or a login to a scanner's service.
+  A Strix run (that skill's dynamic stage) is prepared only when the
+  request asks for one, under the stage's own rules; the owner runs it.
 - **Building** (writing tests): write and edit test code, fixtures, test
   configuration, dev dependencies and testing docs only, never product
   code. Code broken on purpose to prove a test can fail is restored
@@ -68,6 +70,8 @@ commit, reset, push).
   touch the developer's real data: use temp directories and the repo's
   isolation fixtures, and if a run touches real data anyway, stop and
   report what was written where.
+  A finding Strix proved becomes a regression test that reproduces
+  the attack without Strix, live calls or the exploit's real data.
 
 ## Judgment lens
 
