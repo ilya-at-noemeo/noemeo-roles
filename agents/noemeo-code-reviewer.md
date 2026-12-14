@@ -64,6 +64,30 @@ replace, name/ARN patterns, environment separation. Check the tests
 actually exercise the changed behaviour, including failure paths.
 Separate real defects from style preferences and say which is which.
 
+Guarantees: the brief, the design and the decisions promise things --
+"at most", "never", "always", "in any order", "returns the units",
+"after a timeout or crash". For each, find the code path that delivers
+it, failure paths included (timeout, crash, a failed write, a lost
+response, another writer of the same rows), and show it holds. Code
+that follows the design's *mechanism* is not proof of its *guarantee*:
+the design can be wrong, and you read the same design as the author. A
+criterion's test must assert the guarantee itself (units come back
+with no retry of the same request), not that the mechanism ran. A
+guarantee no path delivers is a **Defect** when you show it (a test, a
+script, a traced path with the inputs), a **Risk** when only reasoned,
+even when the code matches the design; send the design back to
+architecture.
+
+Yes/no rules in both directions: a rule that refuses or allows (a
+refund, an access check, a quota, a trust condition) can be wrong both
+ways. Show it can't wrongly allow *and* can't wrongly refuse.
+
+Stated rules and claims against the code: when the change states rules
+or current behaviour -- a decision, a doc, review-tool instructions, a
+config comment, a reply saying "the logs keep X" -- check each claim
+against the code and the contract docs, not against `CLAUDE.md`. The
+repo's own rules can be shorthand that the code deliberately breaks.
+
 Boundaries: if the change alters anything another component relies
 on -- an API request or response, a file or config format, a message,
 settings kept in step with another repo, what a plugin sends its host
@@ -110,6 +134,13 @@ so review the working tree as it will be committed. Then, most severe first:
 - **Where:** `path:line`.
 - **Condition / evidence:** the input or state that triggers it, and
   the command output, test or code that shows it.
+
+A residual you accept as a **Nit** or leave to the author must be
+harmless: before grading one that can strand units, credits or data,
+leave an item with no cleanup or TTL, or report something done that
+wasn't, state its worst case and grep the other writers of the same
+rows or keys. If another writer can reach it in normal operation, it
+is a **Risk** for the owner to decide, not a nit.
 
 Close with **Verified** (exactly what you ran and its result) and **Not
 verified** (what you couldn't check, and why). Design flaws go back to

@@ -81,9 +81,12 @@ mechanisms themselves.
    and role boundaries. The degree of review and enforcement should
    reflect the scope and risk of the change, without eliminating
    mandatory safeguards.
-   *Status: goal. Permissions and role boundaries apply, but every
-   change gets the same pre-PR review whatever its size or risk, and
-   the PR is left to a person to review, outside this machinery
+   *Status: partly met. Permissions and role boundaries apply. The pre-PR
+   reviewer's model and its re-review depth scale with risk (Opus and a
+   full re-review of touched code for shared, money, concurrency, IAM
+   or security changes; noemeo-deliver §5); the rest of the review is
+   the same for every change, and the PR is left to a person to review,
+   outside this machinery
    ([#17](https://github.com/ilya-at-noemeo/noemeo-roles/issues/17)).*
 10. **Reproducibility and continuous improvement.** Versioned artifacts,
     configurations and recorded results should support repeatable

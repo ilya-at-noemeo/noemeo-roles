@@ -198,7 +198,11 @@ for the user.
 ## 5. Review: noemeo-code-reviewer
 
 - Spawn `noemeo-code-reviewer` on the branch against its PR base, naming
-  each repo by absolute path. Give it:
+  each repo by absolute path. Run it on Opus (the Agent tool's `model`)
+  when the change touches shared code other components call (a trunk
+  module such as metering or entitlements), money or credits,
+  concurrency or leases, IAM or deploy access, or security; its default
+  model is fine for leaf code, docs and config. Give it:
   - what the change is for and the risky parts to probe, including
     each boundary it crosses and where the other side lives;
   - your door call and blast radius, for it to confirm or challenge.
@@ -217,6 +221,11 @@ for the user.
   run after the apply.
 - Fix every defect and any nit worth fixing. Then send the fixes back
   to the same reviewer (SendMessage) for a re-review of the delta.
+  When a fix touches shared, billing or concurrent code, the delta is
+  not enough: ask for a full re-review of each function the fix
+  changed and of its callers, because fixes written under review
+  pressure are where regressions come in. The same holds for fixes to
+  findings from a PR review bot or a person.
   Repeat until every repo is **Ready** or **Ready with nits**.
 - The PR gate compares the reviewed fingerprint with the tree as it is.
   Any edit after the last verdict, formatting included, needs one more
@@ -246,7 +255,9 @@ every branch.
   anything else. Then it covers:
   - what changed and why;
   - the evidence (measured numbers, test counts);
-  - the review rounds, and what was fixed or accepted;
+  - the review rounds, and what was fixed or accepted -- for every PR,
+    docs and config included, and with each accepted residual's worst
+    case;
   - for a change that triggers "Decision scopes": the scopes updated
     with the owner's approval, those declined or deferred, or that none
     needed it;
