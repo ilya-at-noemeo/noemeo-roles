@@ -209,9 +209,17 @@ class FollowUpDocs(unittest.TestCase):
         self.assertIn("/usr/bin/python3", hooks)
         self.assertRegex(hooks, r"(?i)3\.9")
 
-    def test_plugin_version_is_0_27_0(self) -> None:
+    def test_pr_body_puts_notes_for_qa_near_the_top(self) -> None:
+        text = (ROOT / "skills" / "noemeo-deliver" / "SKILL.md").read_text()
+        danger = text.index("The body opens with the merge danger")
+        gaps = text.index("**Notes for QA**")
+        covers = text.index("Then the body covers:")
+        self.assertLess(danger, gaps)
+        self.assertLess(gaps, covers)  # before what changed, the evidence and the test plan
+
+    def test_plugin_version_is_0_27_1(self) -> None:
         manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
-        self.assertEqual(manifest["version"], "0.27.0")
+        self.assertEqual(manifest["version"], "0.27.1")
 
 
 class InstructionFileDocs(unittest.TestCase):

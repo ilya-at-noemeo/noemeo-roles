@@ -115,7 +115,12 @@ modified.
   boundary with the tests that pin it on each side.
 - Proof of failure: which deliberate break turned which test red.
 - Commands run and their result (counts, run time).
-- What's still untested and why, plus the manual checklist.
+- What's still untested and why, plus the manual checklist. Include
+  what your tests can't show because of their tools (a mock that isn't
+  concurrency-safe, ignores a parameter such as an idempotency token, or
+  invents a service's errors), with what would show each one working,
+  marked **QA can try** or **live or deploy only**: this list becomes
+  the PR's Notes for QA.
 - Defects found while writing tests: report them with a failing test
   (marked expected-to-fail if the fix isn't yours to make), and hand
   them to implementation.
