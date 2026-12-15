@@ -253,13 +253,14 @@ every branch.
   radius, each with its reason, and any change to them in review. The
   user may merge as soon as a PR looks ready, so this comes before
   anything else.
-- Right after it, **known gaps** (the test engineer's and reviewer's
-  "not verified" items): each behaviour the change affects that no test
-  pins (a case caught only by a later check, not by its own test; a
-  failure case without its own test; something left to a live run),
-  with what would show it working. PR review and QA tools read the top of a
+- The merge-danger section ends with a line in bold, **Known test gaps
+  for QA:**, listing the test engineer's and reviewer's "not verified"
+  items: each behaviour the change affects that no test pins (a case
+  caught only by a later check, not by its own test; a failure case
+  without its own test; something left to a live run), with what would
+  show it working, or "none". PR review and QA tools read the top of a
   long body and may cut the rest, and a gap is what they should probe
-  first, so it never sits at the end. Say "none" when there are none.
+  first, so it never sits at the end.
   Then the body covers:
   - what changed and why;
   - the evidence (measured numbers, test counts);
@@ -272,7 +273,7 @@ every branch.
   - anything the change needs to go live (deploy order, a plugin
     update, another repo's PR first);
   - a test plan, with what's left unchecked marked as such (and named
-    again under known gaps);
+    again under the known test gaps);
   - with a brief, its final text, as the record of what the work was
     done against, folded in a `<details>` block with a blank line after
     `</summary>` so its Markdown renders. The brief itself is never

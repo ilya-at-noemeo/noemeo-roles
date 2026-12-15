@@ -212,7 +212,7 @@ class FollowUpDocs(unittest.TestCase):
     def test_pr_body_puts_known_gaps_at_the_top(self) -> None:
         text = (ROOT / "skills" / "noemeo-deliver" / "SKILL.md").read_text()
         danger = text.index("The body opens with the merge danger")
-        gaps = text.index("**known gaps**")
+        gaps = text.index("**Known test gaps\n  for QA:**")
         covers = text.index("Then the body covers:")
         self.assertLess(danger, gaps)
         self.assertLess(gaps, covers)  # before what changed, the evidence and the test plan
