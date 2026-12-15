@@ -209,10 +209,10 @@ class FollowUpDocs(unittest.TestCase):
         self.assertIn("/usr/bin/python3", hooks)
         self.assertRegex(hooks, r"(?i)3\.9")
 
-    def test_pr_body_puts_known_gaps_at_the_top(self) -> None:
+    def test_pr_body_puts_notes_for_qa_near_the_top(self) -> None:
         text = (ROOT / "skills" / "noemeo-deliver" / "SKILL.md").read_text()
         danger = text.index("The body opens with the merge danger")
-        gaps = text.index("**Known test gaps\n  for QA:**")
+        gaps = text.index("**Notes for QA**")
         covers = text.index("Then the body covers:")
         self.assertLess(danger, gaps)
         self.assertLess(gaps, covers)  # before what changed, the evidence and the test plan

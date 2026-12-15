@@ -253,14 +253,18 @@ every branch.
   radius, each with its reason, and any change to them in review. The
   user may merge as soon as a PR looks ready, so this comes before
   anything else.
-- The merge-danger section ends with a line in bold, **Known test gaps
-  for QA:**, listing the test engineer's and reviewer's "not verified"
-  items: each behaviour the change affects that no test pins (a case
-  caught only by a later check, not by its own test; a failure case
-  without its own test; something left to a live run), with what would
-  show it working, or "none". PR review and QA tools read the top of a
-  long body and may cut the rest, and a gap is what they should probe
-  first, so it never sits at the end.
+- Right after it, a section of its own, **Notes for QA**: what your
+  tests don't cover. Ask the test engineer and the reviewer for it
+  explicitly, and add what you know yourself: each behaviour the change
+  affects that no test pins (a case caught only by a later check, not by
+  its own test; a failure case without its own test; what a mock can't
+  show, such as real concurrency, idempotency tokens or a service's own
+  error details; anything left to a live run), each with why it isn't
+  covered and what would show it working. Mark each one **QA can try**
+  or **live or deploy only**. Write "None" when there is nothing. QA
+  reads this section first, so it never sits at the end of a long body.
+  The notes are leads for QA, not its scope: don't phrase them as the
+  only things to test.
   Then the body covers:
   - what changed and why;
   - the evidence (measured numbers, test counts);
@@ -272,8 +276,8 @@ every branch.
     needed it;
   - anything the change needs to go live (deploy order, a plugin
     update, another repo's PR first);
-  - a test plan, with what's left unchecked marked as such (and named
-    again under the known test gaps);
+  - a test plan, with what's left unchecked marked as such (and listed
+    in the Notes for QA);
   - with a brief, its final text, as the record of what the work was
     done against, folded in a `<details>` block with a blank line after
     `</summary>` so its Markdown renders. The brief itself is never
