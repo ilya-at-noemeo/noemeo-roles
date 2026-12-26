@@ -12,6 +12,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -374,6 +375,26 @@ def git_repo(path):
 
 
 class CodexInstallTest(unittest.TestCase):
+    def test_agents_md_sends_other_tools_away_before_its_instructions(self):
+        text = installer.plan(ROOT, ROOT)[0][Path("AGENTS.md")]
+        self.assertLess(text.index("Only for Codex"), text.index("read and follow"))
+        self.assertIn("Claude Code", text)
+
+    def test_a_rerun_updates_an_agents_md_from_an_older_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = git_repo(Path(tmp))
+            new = installer.plan
+            def older(root, target):
+                changes, conflicts = new(root, target)
+                changes[Path("AGENTS.md")] = "# Noemeo instructions for Codex\n\nolder text\n"
+                return changes, conflicts
+            with contextlib.redirect_stdout(io.StringIO()):
+                with mock.patch.object(installer, "plan", older):
+                    self.assertEqual(installer.main([str(repo)]), 0)
+                self.assertIn("older text", (repo / "AGENTS.md").read_text())
+                self.assertEqual(installer.main([str(repo)]), 0)
+            self.assertIn("Only for Codex", (repo / "AGENTS.md").read_text())
+
     def test_idempotent_and_live_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = git_repo(Path(tmp))
