@@ -29,6 +29,9 @@ it didn't write, one edited since, or two skills with the same name --
 is a conflict, and a conflict anywhere aborts every write. Generated
 files are never edited by hand; change the source and rerun.
 
+Claude Code can load `AGENTS.md` too, in a checkout or from the folder
+that holds them, so the file opens by saying it is only for Codex.
+
 `--check` writes nothing and exits 1 on any drift: a generated file
 missing, stale or edited, Claude's installed copy of the plugin
 differing from this checkout (fix with `claude plugin update`), or a
